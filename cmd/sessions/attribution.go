@@ -161,7 +161,12 @@ shape.`,
 			// at a flag that reveals MORE of a table that --quiet has already
 			// suppressed, so a hint surviving quiet mode is a pointer to
 			// nothing (code review WR-03, IN-06).
-			if !cmd.Output.IsJSON() {
+			//
+			// The hint also qualifies the table, so it prints only when the
+			// table is drawn: a --fields selection that empties the table
+			// drops the hint too, leaving stdout empty for the exit-4 refusal.
+			rows := toAttributionRows(items)
+			if !cmd.Output.IsJSON() && cmd.Output.SelectsAny(attributionTableDef, rows) {
 				fmt.Fprintln(cmd.Output.Writer(), fullDetailHint)
 			}
 
@@ -172,10 +177,10 @@ shape.`,
 			//
 			// The two-branch sectioned shape (cmd/jobs/economics_render.go) is
 			// correct ONLY where there genuinely are multiple sections, because
-			// calling Render once per section emits several JSON documents. It
-			// costs --fields honouring for everything below the branch, which is
-			// the T-30-11 defect this phase exists not to repeat. There is one
-			// section here, so there is one Render.
+			// calling Render once per section emits several JSON documents.
+			// Multi-section renders now honour --fields too, because the
+			// formatter filters every table and JSON document; one section
+			// still means one Render.
 			//
 			// The third argument is the DECODED INTERVAL SLICE, not the raw
 			// CollectionModel map, and that argument is the whole of code
@@ -201,7 +206,7 @@ shape.`,
 			// cmd/teams/verified_domains_list.go already follow: a list-shaped
 			// read in this CLI emits an array under --json in every response
 			// state.
-			return cmd.Output.Render(attributionTableDef, toAttributionRows(items), items)
+			return cmd.Output.Render(attributionTableDef, rows, items)
 		},
 	}
 }

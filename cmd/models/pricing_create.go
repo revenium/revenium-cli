@@ -20,10 +20,10 @@ func newPricingCreateCmd() *cobra.Command {
 	)
 
 	c := &cobra.Command{
-		Use:   "create <model-id>",
+		Use:         "create <model-id>",
 		Short:       "Create a pricing dimension for a model",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
 		Example: `  # Create a text input token pricing dimension
   revenium models pricing create model-123 --billing-unit PER_TOKEN --modality TEXT --cost-type TEXT_TOKEN_INPUT --direction INPUT --price 0.003
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/revenium/revenium-cli/internal/api"
 	"github.com/revenium/revenium-cli/internal/output"
@@ -26,9 +27,51 @@ import (
 // surface adopting a `period` parameter should join them here rather than
 // declaring a second copy — one enum, not two (D-22-02). Two copies of one
 // enum is precisely the drift this milestone exists to detect.
+//
+// cmd/metrics traces is a third surface that reaches the same values, through
+// CoveringPeriod and WidestPeriod rather than ValidatePeriod: it chooses a
+// period from a time span instead of validating one the user typed.
 var validPeriods = []string{
 	"HOUR", "EIGHT_HOURS", "TWENTY_FOUR_HOURS", "SEVEN_DAYS",
 	"THIRTY_DAYS", "NINETY_DAYS", "SIX_MONTHS", "TWELVE_MONTHS",
+}
+
+// periodSpans holds, for every validPeriods value, the shortest reach the
+// API's rolling period can have, so a period chosen from it always covers the
+// time asked for. NINETY_DAYS was measured live as a rolling window counted
+// back from now, not from a calendar boundary. SIX_MONTHS and TWELVE_MONTHS
+// use 180 and 365 days, the shortest a day count or a calendar-month rule can
+// give. The caller filters rows on the client, so a span shorter than the
+// server's real one only costs download, never a missing row.
+var periodSpans = map[string]time.Duration{
+	"HOUR":              time.Hour,
+	"EIGHT_HOURS":       8 * time.Hour,
+	"TWENTY_FOUR_HOURS": 24 * time.Hour,
+	"SEVEN_DAYS":        7 * 24 * time.Hour,
+	"THIRTY_DAYS":       30 * 24 * time.Hour,
+	"NINETY_DAYS":       90 * 24 * time.Hour,
+	"SIX_MONTHS":        180 * 24 * time.Hour,
+	"TWELVE_MONTHS":     365 * 24 * time.Hour,
+}
+
+// CoveringPeriod picks the smallest period whose reach covers span. It walks
+// validPeriods in declared order (never the map, whose order is random) and
+// returns the first value whose span is at least span. ok is false, with an
+// empty period, when even the widest period is too short.
+func CoveringPeriod(span time.Duration) (string, bool) {
+	for _, p := range validPeriods {
+		if periodSpans[p] >= span {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// WidestPeriod returns the widest period the API serves and its span, used
+// when no start time bounds a search.
+func WidestPeriod() (string, time.Duration) {
+	p := validPeriods[len(validPeriods)-1]
+	return p, periodSpans[p]
 }
 
 // ValidatePeriod validates p against the shared platform `period` enum

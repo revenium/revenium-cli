@@ -15,10 +15,10 @@ func newPricingUpdateCmd() *cobra.Command {
 	)
 
 	c := &cobra.Command{
-		Use:   "update <model-id> <dimension-id>",
+		Use:         "update <model-id> <dimension-id>",
 		Short:       "Update a pricing dimension",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(2), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(2), cmd.ValidResourceID),
 		Example: `  # Update a pricing dimension price
   revenium models pricing update model-123 dim-456 --price 0.005`,
 		RunE: func(c *cobra.Command, args []string) error {

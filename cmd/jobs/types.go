@@ -32,6 +32,8 @@ func init() {
 	initBaselines()
 	typesCmd.AddCommand(factsCmd)
 	initFacts()
+	typesCmd.AddCommand(guardrailCmd)
+	initGuardrail()
 }
 
 // typesTableDef defines the single-column layout for the types output.
@@ -75,7 +77,10 @@ func newTypesCmd() *cobra.Command {
   revenium jobs types baselines list acme-review
 
   # Append a job type's declared period outcome facts from a file
-  revenium jobs types facts append acme-review --file facts.json`,
+  revenium jobs types facts append acme-review --file facts.json
+
+  # Alert when a job type's quality falls below 95% after 30 scored responses
+  revenium jobs types guardrail set acme-review --min-quality 0.95 --min-samples 30`,
 		RunE: func(c *cobra.Command, args []string) error {
 			// Typed []string decode — pagination helper does not fit
 			// this shape (RESEARCH §A4 + Pitfall 2).

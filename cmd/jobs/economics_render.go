@@ -17,6 +17,7 @@ import (
 var economicsScalarsTableDef = output.TableDef{
 	Headers:      []string{"Setting", "Value"},
 	StatusColumn: -1,
+	KeyValue:     true,
 }
 
 // metricsTableDef is the JobTypeMetricDefinition section: one row per declared
@@ -38,6 +39,7 @@ var dimensionsTableDef = output.TableDef{
 var currentBaselineTableDef = output.TableDef{
 	Headers:      []string{"Field", "Value"},
 	StatusColumn: -1,
+	KeyValue:     true,
 }
 
 // renderEconomics renders a JobTypeEconomicsResource as D-27-09's four labelled
@@ -52,18 +54,28 @@ var currentBaselineTableDef = output.TableDef{
 // emits four separate JSON documents in JSON mode — and passing a nil payload
 // on three of them emits three JSON nulls. So this function opens with exactly
 // ONE branch: JSON mode hands the whole untouched resource to Render once and
-// returns. Routing it through Render rather than RenderJSON keeps --fields
-// filtering working exactly as it does everywhere else in the repo.
+// returns.
 //
 // Everything below that branch is the table path by construction. No section,
 // and no empty-state line, may consult output mode a second time — a second
-// branch is how the JSON path and the table path drift apart.
+// branch is how the JSON path and the table path drift apart. Each section
+// prints its heading, then its table or its empty-state sentence, only when
+// the --fields selection leaves that section something to draw.
 //
-// Pitfall 10: --json is verbatim, but `--json --fields x,y` is filtered by
-// Formatter.Render (internal/output/json.go:36-42). So the D-27-03 round-trip
-// holds for `get --json` and NOT for `get --json --fields`. That is correct,
-// existing, repo-wide behaviour and needs no fix — it is recorded here so it is
-// documented rather than later discovered as a bug.
+// The four sections are judged together, in one SelectSections call, before
+// any is drawn. A section that matches nothing is therefore never drawn just
+// because it came first, and after a change (economics set's PUT) that nothing
+// matched, every section is drawn whole so the contract just written is shown.
+//
+// Contract and Current Baseline rows select by top-level key only (their defs
+// carry the resource's keys through WithKeysOf). The five Monetization rows and every Current
+// Baseline row are drawn from the nested monetization and currentBaseline
+// objects, so they select under --json by their parent key and not in the
+// table; a table never accepts a row name --json would refuse.
+//
+// `get --json` is the server's document verbatim, and `get --json --fields
+// x,y` is that document narrowed to the named top-level keys by the formatter,
+// so the get-edit-set round-trip holds only without --fields.
 //
 // The resource is never mutated before being handed to Render, and it is
 // decoded as a map rather than a typed struct, so a server field this code does
@@ -78,23 +90,54 @@ func renderEconomics(resource map[string]interface{}) error {
 	// the Formatter's writer, which is io.Discard in quiet mode.
 	w := cmd.Output.Writer()
 
-	fmt.Fprintln(w, "Contract")
-	if err := cmd.Output.RenderTable(economicsScalarsTableDef, economicsScalarRows(resource)); err != nil {
+	contract := economicsScalarRows(resource)
+	metrics := metricsSectionRows(resource)
+	dimensions := dimensionsSectionRows(resource)
+	baseline := currentBaselineSectionRows(resource)
+
+	// Each key/value section is judged and drawn with the same def, carrying
+	// the resource's top-level keys.
+	contractDef := economicsScalarsTableDef.WithKeysOf(resource)
+	baselineDef := currentBaselineTableDef.WithKeysOf(resource)
+
+	draw := cmd.Output.SelectSections(
+		output.Section{Def: contractDef, Rows: contract},
+		output.Section{Def: metricsTableDef, Rows: metrics},
+		output.Section{Def: dimensionsTableDef, Rows: dimensions},
+		output.Section{Def: baselineDef, Rows: baseline},
+	)
+
+	if draw[0] {
+		if err := renderSection(w, "Contract", contractDef, contract, ""); err != nil {
+			return err
+		}
+	}
+	if draw[1] {
+		if err := renderSection(w, "Metrics", metricsTableDef, metrics, noMetricsDeclared); err != nil {
+			return err
+		}
+	}
+	if draw[2] {
+		if err := renderSection(w, "Dimensions", dimensionsTableDef, dimensions, noDimensionsDeclared); err != nil {
+			return err
+		}
+	}
+	if draw[3] {
+		return renderSection(w, "Current Baseline", baselineDef, baseline, noBaselineDeclared)
+	}
+	return nil
+}
+
+// renderSection prints a section heading followed by its table, or by its
+// empty-state sentence when rows is nil. The caller has already decided the
+// selection keeps the section.
+func renderSection(w io.Writer, heading string, def output.TableDef, rows [][]string, emptyState string) error {
+	fmt.Fprintln(w, heading)
+	if rows == nil {
+		_, err := fmt.Fprintln(w, emptyState)
 		return err
 	}
-
-	fmt.Fprintln(w, "Metrics")
-	if err := renderMetricsSection(w, resource); err != nil {
-		return err
-	}
-
-	fmt.Fprintln(w, "Dimensions")
-	if err := renderDimensionsSection(w, resource); err != nil {
-		return err
-	}
-
-	fmt.Fprintln(w, "Current Baseline")
-	return renderCurrentBaselineSection(w, resource)
+	return cmd.Output.RenderTable(def, rows)
 }
 
 // economicsScalarRows builds the Contract section.
@@ -140,22 +183,24 @@ func economicsScalarRows(resource map[string]interface{}) [][]string {
 	)
 }
 
-// renderMetricsSection renders one row per JobTypeMetricDefinition. All five
-// properties are strings, so str() is correct here — there is no numeric cell
-// in this section.
+// noMetricsDeclared is the Metrics section's empty state.
+const noMetricsDeclared = "No metrics are declared for this job type."
+
+// metricsSectionRows builds one row per JobTypeMetricDefinition, or returns
+// nil when none is declared. All five properties are strings, so str() is
+// correct here — there is no numeric cell in this section.
 //
 // The empty state is deliberate, not blank (D-27-09): a header-only table and
 // an absent section are indistinguishable to an operator, and only one of them
-// is a fact about the contract. This branch sits below renderEconomics's single
-// top-of-function dispatch and therefore runs on the table path by
-// construction — it must not consult output mode again. The JSON-mode arm has
-// already returned the complete resource by the time it is reachable, so an
-// empty section changes the rendered table and never the emitted document.
-func renderMetricsSection(w io.Writer, resource map[string]interface{}) error {
+// is a fact about the contract. This runs below renderEconomics's single
+// top-of-function dispatch and therefore on the table path by construction —
+// it must not consult output mode again. The JSON-mode arm has already
+// returned the complete resource by the time it is reachable, so an empty
+// section changes the rendered table and never the emitted document.
+func metricsSectionRows(resource map[string]interface{}) [][]string {
 	metrics := objectsAt(resource, "metrics")
 	if len(metrics) == 0 {
-		_, err := fmt.Fprintln(w, "No metrics are declared for this job type.")
-		return err
+		return nil
 	}
 	rows := make([][]string, 0, len(metrics))
 	for _, metric := range metrics {
@@ -167,17 +212,19 @@ func renderMetricsSection(w io.Writer, resource map[string]interface{}) error {
 			str(metric, "resolution"),
 		})
 	}
-	return cmd.Output.RenderTable(metricsTableDef, rows)
+	return rows
 }
 
-// renderDimensionsSection renders one row per JobTypeDimensionDefinition, with
-// allowedValues joined into a single cell. Its empty state carries the same
-// reasoning as renderMetricsSection's.
-func renderDimensionsSection(w io.Writer, resource map[string]interface{}) error {
+// noDimensionsDeclared is the Dimensions section's empty state.
+const noDimensionsDeclared = "No dimensions are declared for this job type."
+
+// dimensionsSectionRows builds one row per JobTypeDimensionDefinition, with
+// allowedValues joined into a single cell, or returns nil when none is
+// declared. Its empty state carries the same reasoning as metricsSectionRows'.
+func dimensionsSectionRows(resource map[string]interface{}) [][]string {
 	dimensions := objectsAt(resource, "dimensions")
 	if len(dimensions) == 0 {
-		_, err := fmt.Fprintln(w, "No dimensions are declared for this job type.")
-		return err
+		return nil
 	}
 	rows := make([][]string, 0, len(dimensions))
 	for _, dimension := range dimensions {
@@ -186,11 +233,16 @@ func renderDimensionsSection(w io.Writer, resource map[string]interface{}) error
 			strings.Join(stringsAt(dimension, "allowedValues"), ", "),
 		})
 	}
-	return cmd.Output.RenderTable(dimensionsTableDef, rows)
+	return rows
 }
 
-// renderCurrentBaselineSection renders the eleven BaselineResource properties
-// as an explicit ordered key-value list.
+// noBaselineDeclared is the Current Baseline section's empty state.
+const noBaselineDeclared = "No baseline version has been declared yet. " +
+	"Declare one with `jobs types baselines append`."
+
+// currentBaselineSectionRows builds the eleven BaselineResource properties as
+// an explicit ordered key-value list, or returns nil when no baseline is
+// declared.
 //
 // Every numeric cell routes through money() or num(); this file declares no
 // numeric formatter of its own. str() must never reach a numeric field — the
@@ -204,16 +256,13 @@ func renderDimensionsSection(w io.Writer, resource map[string]interface{}) error
 // A contract with no baseline yet is the most consequential of the three empty
 // states: every downstream saving is computed against a baseline, so "none
 // declared" must read as a fact and name the command that fixes it.
-func renderCurrentBaselineSection(w io.Writer, resource map[string]interface{}) error {
+func currentBaselineSectionRows(resource map[string]interface{}) [][]string {
 	baseline, ok := objectAt(resource, "currentBaseline")
 	if !ok {
-		_, err := fmt.Fprintln(w,
-			"No baseline version has been declared yet. "+
-				"Declare one with `jobs types baselines append`.")
-		return err
+		return nil
 	}
 	currency := str(baseline, "currency")
-	rows := [][]string{
+	return [][]string{
 		{"Version", num(baseline, "version", "%.0f")},
 		{"Cost Per Unit", money(baseline, "costPerUnit", currency)},
 		{"Minutes Per Unit", num(baseline, "minutesPerUnit", "%.2f")},
@@ -226,7 +275,6 @@ func renderCurrentBaselineSection(w io.Writer, resource map[string]interface{}) 
 		{"Effective From", output.TimestampVal(baseline, "effectiveFrom")},
 		{"Created", output.TimestampVal(baseline, "created")},
 	}
-	return cmd.Output.RenderTable(currentBaselineTableDef, rows)
 }
 
 // objectAt returns the nested object at key. The second result is false when

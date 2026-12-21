@@ -11,8 +11,8 @@ func newCreateCmd() *cobra.Command {
 	var label, chartType, description, mode, dateRange, baseMetric, calculationType string
 
 	c := &cobra.Command{
-		Use:   "create",
-		Short: "Create a new chart definition",
+		Use:         "create",
+		Short:       "Create a new chart definition",
 		Annotations: map[string]string{"mutating": "true"},
 		Example: `  # Create a chart definition
   revenium charts create --label "Revenue Chart" --chart-type line

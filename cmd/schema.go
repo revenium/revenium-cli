@@ -55,6 +55,10 @@ type commandSchema struct {
 	Args        string          `json:"args,omitempty"`
 	Mutating    bool            `json:"mutating,omitempty"`
 	Subcommands []commandSchema `json:"subcommands,omitempty"`
+	// Undocumented marks a command built on an endpoint no published API spec
+	// describes, so it may change without notice. omitempty keeps every other
+	// command's entry unchanged.
+	Undocumented bool `json:"undocumented,omitempty"`
 }
 
 type flagSchema struct {
@@ -102,6 +106,9 @@ func walkCommands(c *cobra.Command, parentPath string) []commandSchema {
 		if sub.Annotations != nil {
 			if _, ok := sub.Annotations["mutating"]; ok {
 				cs.Mutating = true
+			}
+			if _, ok := sub.Annotations["undocumented"]; ok {
+				cs.Undocumented = true
 			}
 		}
 

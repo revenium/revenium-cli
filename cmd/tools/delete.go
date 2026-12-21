@@ -12,10 +12,10 @@ import (
 
 func newDeleteCmd() *cobra.Command {
 	c := &cobra.Command{
-		Use:   "delete <id>",
+		Use:         "delete <id>",
 		Short:       "Delete a tool",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
 		Example: `  # Delete a tool (with confirmation)
   revenium tools delete tool-1
 

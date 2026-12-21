@@ -33,6 +33,8 @@ Configuration is stored at `~/.config/revenium/config.yaml`.
 
 Reduce response size with `--fields`:
 
+`--fields` names column headers or top-level response keys, matched ignoring case, spaces and punctuation, in table and JSON output. A name that matches nothing is reported on stderr. When no name matches anything, a read command prints nothing and exits 4, and a command that has already made its change prints its full output and exits 0. Nested paths such as `organization.label` are not supported.
+
 ```bash
 revenium sources list --output json --fields id,name
 revenium sources list --fields id,name,status   # works with table output too
@@ -45,8 +47,8 @@ revenium sources list --fields id,name,status   # works with table output too
 | 0 | Success |
 | 1 | General / unknown error |
 | 2 | Authentication error (401/403) |
-| 3 | Resource not found (404) |
-| 4 | Validation error (400/422) |
+| 3 | Resource not found (404), or a lookup that matched nothing |
+| 4 | Validation error (400/422), or a lookup that matched several records |
 | 5 | Network / connection failure |
 
 In JSON mode, error responses include the exit code:
@@ -77,7 +79,7 @@ Dump the full command tree as JSON:
 revenium schema
 ```
 
-Returns all commands, flags (with types and defaults), required markers, mutating annotations, and exit code definitions. Use this for dynamic command discovery rather than parsing help text.
+Returns all commands, flags (with types and defaults), required markers, mutating annotations, and exit code definitions. Commands built on an undocumented endpoint, one no published Revenium API spec describes, carry `"undocumented": true` (today `logs system`, `logs system list` and `logs system get`). Use this for dynamic command discovery rather than parsing help text.
 
 ## Idiomatic Agent Usage
 
@@ -121,17 +123,17 @@ Sub-resources:
 - `alerts budget` (CRUD)
 - `models pricing` (CRUD)
 - `teams prompt-capture` (get/set)
-- `jobs outcome` (immutable; second call returns 409), `jobs roi`, `jobs transactions`, `jobs types`, `jobs conversion-funnel`
+- `jobs outcome` (immutable; second call returns 409), `jobs roi`, `jobs transactions`, `jobs types`, `jobs conversion-funnel`, `jobs types guardrail` (get/set/delete; `set` updates the one `QUALITY_RATE` `THRESHOLD` / `LESS_THAN` anomaly rule scoped `TASK_TYPE IS <type>` or creates it, and refuses when two or more match, and refuses to create one beside another `QUALITY_RATE` floor rule (`THRESHOLD` with `LESS_THAN` or `LESS_THAN_OR_EQUAL_TO`) scoped to the type alone unless `--allow-other-quality-rules` is passed, while beside any other `QUALITY_RATE` rule scoped to the type alone it creates the guardrail and names that rule on stderr; the platform requires the job type's economics contract to declare a `quality_rate` metric with resolution `PER_JOB`, set with `jobs types economics set`, and `set` appends those steps to the platform's exit-4 rejection)
 - `guardrails budget-rules` (CRUD; update is PATCH), `guardrails enforcement-rules get`, `guardrails enforcement-events list`
 - `organizations tags`, `organizations children`
 
-Lookup verbs (find-by-attribute): `subscribers lookup --email`, `users lookup --email`, `models lookup --name`.
+Lookup verbs (find-by-attribute): `subscribers lookup --email`, `users lookup --email`, `models lookup --name` (exact name ignoring case, `/` allowed, `--provider` narrows), `metrics completions get <transactionId>` (or the hashed id from `--json` output), and `metrics traces get <traceId>` (one trace in full, exit 3 when no trace has that id; `metrics traces --trace-id <id>` finds one within the last twelve months and reaches ids holding `/`), and `logs system get <log-id>` (one System log entry in full; exit 3 when the API cannot decode the id, exit 2 when this key cannot read it; the id is the ID column of `logs system list`, which reads an undocumented endpoint). A model or completion lookup prints the one match (one object under `--json`), exits 3 when nothing matches, and exits 4 listing the candidates on stderr when several match; it never picks one.
 
-Method semantics: jobs and guardrails budget-rules use PATCH on update (only sent fields change). Organizations use PUT on update — the CLI does GET → merge → PUT for you, so you only pass the fields you want to change.
+Method semantics: jobs and guardrails budget-rules use PATCH on update (only sent fields change). Organizations use PUT on update — the CLI does GET → merge → PUT for you, so you only pass the fields you want to change. Anomaly rules also use PUT on update, and the CLI does GET → merge → PUT, so `filters` and `minSampleCount` survive an update that does not name them; `anomalies update` and `jobs types guardrail set` both update this way.
 
 ## Stderr vs Stdout
 
 - **stdout**: Data output (JSON or table)
-- **stderr**: Errors, verbose logs, confirmation prompts
+- **stderr**: Errors, verbose logs (with `-v`, a failed call's `x-amzn-requestid` and its masked, truncated response body), confirmation prompts
 
 This separation allows safe piping: `revenium sources list --output json | jq '.[] | .id'`

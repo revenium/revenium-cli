@@ -12,10 +12,10 @@ import (
 
 func newDeleteCmd() *cobra.Command {
 	c := &cobra.Command{
-		Use:   "delete <id>",
-		Short: "Delete a chart definition",
+		Use:         "delete <id>",
+		Short:       "Delete a chart definition",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
 		Example: `  # Delete a chart definition (with confirmation)
   revenium charts delete chart-123
 

@@ -29,6 +29,13 @@ func TestExitCodeFor_Validation(t *testing.T) {
 	assert.Equal(t, ExitValidation, ExitCodeFor(&APIError{StatusCode: 422, Message: "unprocessable"}))
 }
 
+func TestExitCodeFor_ValidationError(t *testing.T) {
+	ve := &ValidationError{Message: "x"}
+	assert.Equal(t, ExitValidation, ExitCodeFor(ve))
+	assert.Equal(t, ExitValidation, ExitCodeFor(fmt.Errorf("wrapped: %w", ve)))
+	assert.Equal(t, "x", ve.Error())
+}
+
 func TestExitCodeFor_ServerError(t *testing.T) {
 	assert.Equal(t, ExitGeneral, ExitCodeFor(&APIError{StatusCode: 500, Message: "server error"}))
 }

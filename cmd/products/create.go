@@ -11,7 +11,7 @@ func newCreateCmd() *cobra.Command {
 	var name, description, version, planType, currency, period string
 
 	c := &cobra.Command{
-		Use:   "create",
+		Use:         "create",
 		Short:       "Create a new product",
 		Annotations: map[string]string{"mutating": "true"},
 		Example: `  # Create a product with name only

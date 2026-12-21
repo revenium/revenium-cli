@@ -204,8 +204,11 @@ func renderVcsPrsByOrgUnit(resource map[string]interface{}) error {
 		return cmd.Output.Render(vcsPrsByOrgUnitTableDef, nil, resource)
 	}
 
-	// The Formatter's writer is io.Discard in quiet mode, so the two lines
-	// written to it below need no extra branch of their own.
+	// The Formatter's writer is io.Discard in quiet mode, so the lines written
+	// to it below need no quiet-mode branch of their own. The total describes
+	// the table, so with rows present it prints only when the --fields
+	// selection keeps that table: a list that matches no column prints nothing
+	// at all and exits 4, the same as under --json.
 	w := cmd.Output.Writer()
 
 	// The server's own total, not one this CLI summed from the rows. It goes
@@ -214,14 +217,21 @@ func renderVcsPrsByOrgUnit(resource map[string]interface{}) error {
 	// notation at or above 1e6 — a merged-PR total for a large organization is
 	// squarely in that range. num() also keeps a total the server did not
 	// declare distinguishable from a measured zero.
-	fmt.Fprintf(w, "Total pull requests: %s\n", num(resource, "totalPullRequests", "%.0f"))
+	total := num(resource, "totalPullRequests", "%.0f")
 
 	rows := objectsAt(resource, "rows")
 	if len(rows) == 0 {
 		// Table-path-only empty state. The arm above has already returned the
 		// complete server document, which carries its own typed empty array. A
-		// window with no merged pull requests is a success, not an error, and
-		// the total the server DID send has already printed above.
+		// window with no merged pull requests is a success, not an error. The
+		// total the server DID send prints first, then the sentence. Both stand
+		// in for the table, so they are judged against its columns the same way
+		// the rows path is: a --fields list that matches none of them prints
+		// nothing at all and exits 4, the same as under --json.
+		if !cmd.Output.SelectsAny(vcsPrsByOrgUnitTableDef, nil) {
+			return nil
+		}
+		fmt.Fprintf(w, "Total pull requests: %s\n", total)
 		_, err := fmt.Fprintln(w, "No merged pull requests are reported for this window.")
 		return err
 	}
@@ -259,7 +269,12 @@ func renderVcsPrsByOrgUnit(resource map[string]interface{}) error {
 		return nullableStr(rows[i], "orgUnitName") < nullableStr(rows[j], "orgUnitName")
 	})
 
-	return cmd.Output.RenderTable(vcsPrsByOrgUnitTableDef, vcsPrsByOrgUnitRows(rows))
+	tableRows := vcsPrsByOrgUnitRows(rows)
+	if !cmd.Output.SelectsAny(vcsPrsByOrgUnitTableDef, tableRows) {
+		return nil
+	}
+	fmt.Fprintf(w, "Total pull requests: %s\n", total)
+	return cmd.Output.RenderTable(vcsPrsByOrgUnitTableDef, tableRows)
 }
 
 // vcsPrsByOrgUnitRows builds the table rows for BOTH modes from the one row

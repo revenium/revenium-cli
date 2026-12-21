@@ -15,6 +15,19 @@ const (
 	ExitNetwork    = 5 // connection failures
 )
 
+// ValidationError is a client-side refusal raised without any HTTP request
+// having failed: either a flag or argument value the CLI cannot use, or a
+// lookup that matched several records and will not pick one of them.
+// ExitCodeFor maps it, bare or wrapped, to ExitValidation.
+type ValidationError struct {
+	Message string
+}
+
+// Error returns the refusal message.
+func (e *ValidationError) Error() string {
+	return e.Message
+}
+
 // ExitCodeFor maps an error to a semantic exit code.
 func ExitCodeFor(err error) int {
 	if err == nil {
@@ -31,6 +44,11 @@ func ExitCodeFor(err error) int {
 		case apiErr.StatusCode == 400 || apiErr.StatusCode == 422:
 			return ExitValidation
 		}
+	}
+
+	var valErr *ValidationError
+	if errors.As(err, &valErr) {
+		return ExitValidation
 	}
 
 	// Check for network errors

@@ -13,10 +13,10 @@ func newUpdateCmd() *cobra.Command {
 	var label, provider, apiKey, description string
 
 	c := &cobra.Command{
-		Use:   "update <id>",
-		Short: "Update a provider credential",
+		Use:         "update <id>",
+		Short:       "Update a provider credential",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
 		Example: `  # Update a credential name
   revenium credentials update cred-123 --label "New Label"
 

@@ -12,10 +12,10 @@ import (
 
 func newDeleteCmd() *cobra.Command {
 	c := &cobra.Command{
-		Use:   "delete <id>",
-		Short: "Delete an anomaly detection rule",
+		Use:         "delete <id>",
+		Short:       "Delete an anomaly detection rule",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
 		Example: `  # Delete an anomaly rule (with confirmation)
   revenium anomalies delete anom-123
 

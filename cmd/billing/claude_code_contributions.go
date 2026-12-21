@@ -61,14 +61,17 @@ func newClaudeCodeContributionsCmd() *cobra.Command {
 				return err
 			}
 
-			if !cmd.Output.IsJSON() {
-				fmt.Fprintln(c.OutOrStdout(), "(use --json for full detail)")
-			}
-
 			rows := [][]string{{
 				countStr(resp, "contributions"),
 				formatCount(floatVal(resp, "totalContributions")),
 			}}
+
+			// The hint qualifies the table, so it prints only when the
+			// --fields selection keeps the table. It goes to the formatter's
+			// writer, which drops it under --quiet together with the table.
+			if !cmd.Output.IsJSON() && cmd.Output.SelectsAny(claudeCodeContributionsTableDef, rows) {
+				fmt.Fprintln(cmd.Output.Writer(), "(use --json for full detail)")
+			}
 			return cmd.Output.Render(claudeCodeContributionsTableDef, rows, resp)
 		},
 	}

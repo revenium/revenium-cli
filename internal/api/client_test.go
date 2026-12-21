@@ -574,3 +574,88 @@ func TestVerboseLogging(t *testing.T) {
 	assert.NotContains(t, output, "my-api-key-1234")
 	assert.Contains(t, output, "1234") // last 4 chars shown
 }
+
+func TestClientOnChangeFiresBeforeWrites(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		fired   int
+		arrived []int // the fired count when each request reached the server
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		arrived = append(arrived, fired)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{}`)
+	}))
+	defer srv.Close()
+
+	newClient := func() *Client {
+		mu.Lock()
+		fired = 0
+		arrived = nil
+		mu.Unlock()
+		c := NewClient(srv.URL, "key", "", "", "", false)
+		c.OnChange = func() {
+			mu.Lock()
+			fired++
+			mu.Unlock()
+		}
+		return c
+	}
+	snapshot := func() (int, []int) {
+		mu.Lock()
+		defer mu.Unlock()
+		return fired, append([]int(nil), arrived...)
+	}
+
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, "post"} {
+		t.Run(method+" fires once before the request is sent", func(t *testing.T) {
+			c := newClient()
+			require.NoError(t, c.Do(context.Background(), method, "/x", nil, nil))
+			n, seen := snapshot()
+			assert.Equal(t, 1, n)
+			assert.Equal(t, []int{1}, seen, "OnChange must fire before the server sees the request")
+		})
+	}
+
+	for _, method := range []string{http.MethodGet, http.MethodHead, "get"} {
+		t.Run(method+" does not fire", func(t *testing.T) {
+			c := newClient()
+			require.NoError(t, c.Do(context.Background(), method, "/x", nil, nil))
+			n, _ := snapshot()
+			assert.Equal(t, 0, n)
+		})
+	}
+
+	t.Run("POST under ReadOnly does not fire", func(t *testing.T) {
+		c := newClient()
+		require.NoError(t, c.Do(ReadOnly(context.Background()), http.MethodPost, "/x", nil, nil))
+		n, _ := snapshot()
+		assert.Equal(t, 0, n)
+	})
+
+	t.Run("DoUploadBinary fires before the request is sent", func(t *testing.T) {
+		c := newClient()
+		require.NoError(t, c.DoUploadBinary(context.Background(), "/logo", "a.png", []byte("x"), "image/png"))
+		n, seen := snapshot()
+		assert.Equal(t, 1, n)
+		assert.Equal(t, []int{1}, seen)
+	})
+
+	t.Run("DoDownload does not fire", func(t *testing.T) {
+		c := newClient()
+		_, err := c.DoDownload(context.Background(), "/file")
+		require.NoError(t, err)
+		n, _ := snapshot()
+		assert.Equal(t, 0, n)
+	})
+
+	t.Run("nil OnChange never panics", func(t *testing.T) {
+		c := NewClient(srv.URL, "key", "", "", "", false)
+		assert.NotPanics(t, func() {
+			require.NoError(t, c.Do(context.Background(), http.MethodDelete, "/x", nil, nil))
+			require.NoError(t, c.DoUploadBinary(context.Background(), "/logo", "a.png", []byte("x"), "image/png"))
+		})
+	})
+}

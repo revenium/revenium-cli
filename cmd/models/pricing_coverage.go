@@ -16,6 +16,7 @@ import (
 var pricingCoverageTableDef = output.TableDef{
 	Headers:      []string{"Field", "Value"},
 	StatusColumn: -1,
+	KeyValue:     true,
 }
 
 // renderPricingCoverage renders the 6-boolean PricingCoverageResource_Read

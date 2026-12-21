@@ -29,7 +29,8 @@ func newEnforcementRulesGetCmd() *cobra.Command {
 			if err := cmd.APIClient.Do(c.Context(), "GET", path, nil, &payload); err != nil {
 				return err
 			}
-			return renderEnforcementRules(c.OutOrStdout(), payload)
+			// The formatter's writer is io.Discard under --quiet, so the compile time and the empty-state sentence are dropped with the table.
+			return renderEnforcementRules(cmd.Output.Writer(), payload)
 		},
 	}
 }

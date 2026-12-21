@@ -13,10 +13,10 @@ func newUpdateCmd() *cobra.Command {
 	var name, typ, description string
 
 	c := &cobra.Command{
-		Use:   "update <id>",
+		Use:         "update <id>",
 		Short:       "Update a source",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
 		Example: `  # Update a source name
   revenium sources update abc-123 --name "New Name"
 

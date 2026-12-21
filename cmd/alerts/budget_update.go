@@ -17,10 +17,10 @@ func newBudgetUpdateCmd() *cobra.Command {
 	)
 
 	c := &cobra.Command{
-		Use:   "update <anomaly-id>",
-		Short: "Update a budget alert by modifying the underlying anomaly rule",
+		Use:         "update <anomaly-id>",
+		Short:       "Update a budget alert by modifying the underlying anomaly rule",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
 		Example: `  # Update a budget alert threshold
   revenium alerts budget update anom-123 --threshold 10000
 

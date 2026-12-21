@@ -2,11 +2,14 @@ package output
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	apierrors "github.com/revenium/revenium-cli/internal/errors"
 )
 
 func TestTruncate_Short(t *testing.T) {
@@ -140,4 +143,115 @@ func TestStatusStyle(t *testing.T) {
 	failedOut = statusStyle("failed").Render("payload")
 	errorParityOut := statusStyle("error").Render("payload")
 	assert.Equal(t, failedOut, errorParityOut, "\"error\" and \"failed\" must share the red foreground")
+}
+
+// tableFormatter returns a table-mode formatter with the given --fields list
+// (nil sets none) and its stdout and stderr buffers.
+func tableFormatter(fields []string, quiet bool) (*Formatter, *bytes.Buffer, *bytes.Buffer) {
+	var out, errOut bytes.Buffer
+	f := NewWithWriter(&out, &errOut, false, quiet)
+	if fields != nil {
+		f.SetFields(fields)
+	}
+	return f, &out, &errOut
+}
+
+// ansiEscape matches the SGR colour sequences a test formatter writes, since
+// NewWithWriter does not strip them.
+var ansiEscape = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+// tableRows returns the rows of trimmed cells in a drawn table, header row
+// first, with colour sequences removed. Border lines carry no `│` and are
+// skipped; empty output gives nil.
+func tableRows(drawn string) [][]string {
+	var rows [][]string
+	for _, line := range strings.Split(ansiEscape.ReplaceAllString(drawn, ""), "\n") {
+		if !strings.Contains(line, "│") {
+			continue
+		}
+		parts := strings.Split(line, "│")
+		parts = parts[1 : len(parts)-1]
+		row := make([]string, len(parts))
+		for i, p := range parts {
+			row[i] = strings.TrimSpace(p)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func TestRenderTableFilters(t *testing.T) {
+	def := TableDef{Headers: []string{"ID", "Name", "Status", "Join Policy"}, StatusColumn: 2}
+	rows := [][]string{
+		{"1", "First", "active", "OPEN"},
+		{"2", "Second", "inactive", "CLOSED"},
+	}
+
+	t.Run("headers match ignoring case and punctuation", func(t *testing.T) {
+		f, out, errOut := tableFormatter([]string{"id", "JOIN_policy"}, false)
+		require.NoError(t, f.RenderTable(def, rows))
+		assert.Equal(t, [][]string{{"ID", "Join Policy"}, {"1", "OPEN"}, {"2", "CLOSED"}}, tableRows(out.String()))
+		require.NoError(t, f.CheckFields())
+		assert.Empty(t, errOut.String())
+	})
+
+	t.Run("status column follows its column", func(t *testing.T) {
+		got, gotRows, draw := newFieldSelection([]string{"status", "id"}).filterTable(def, rows)
+		require.True(t, draw)
+		assert.Equal(t, []string{"ID", "Status"}, got.Headers)
+		assert.Equal(t, 1, got.StatusColumn)
+		assert.Equal(t, [][]string{{"1", "active"}, {"2", "inactive"}}, gotRows)
+	})
+
+	t.Run("status column dropped becomes -1", func(t *testing.T) {
+		got, _, draw := newFieldSelection([]string{"name"}).filterTable(def, rows)
+		require.True(t, draw)
+		assert.Equal(t, -1, got.StatusColumn)
+	})
+
+	t.Run("short rows are padded", func(t *testing.T) {
+		_, gotRows, draw := newFieldSelection([]string{"ID", "Join Policy"}).filterTable(def, [][]string{{"1"}})
+		require.True(t, draw)
+		assert.Equal(t, [][]string{{"1", ""}}, gotRows)
+	})
+
+	t.Run("a def with no headers draws unchanged and is not judged", func(t *testing.T) {
+		f, out, errOut := tableFormatter([]string{"zzz"}, false)
+		require.NoError(t, f.RenderTable(TableDef{StatusColumn: -1}, [][]string{{"a", "b"}}))
+		assert.Equal(t, [][]string{{"a", "b"}}, tableRows(out.String()))
+		require.NoError(t, f.CheckFields())
+		assert.Empty(t, errOut.String())
+	})
+
+	t.Run("zero match draws nothing and is exit 4", func(t *testing.T) {
+		f, out, _ := tableFormatter([]string{"zzz"}, false)
+		require.NoError(t, f.RenderTable(def, rows))
+		assert.Empty(t, out.String())
+		err := f.CheckFields()
+		require.Error(t, err)
+		assert.Equal(t, apierrors.ExitValidation, apierrors.ExitCodeFor(err))
+		assert.Contains(t, err.Error(), "Available: ID, Join Policy, Name, Status")
+	})
+}
+
+func TestRenderTableQuietStillJudges(t *testing.T) {
+	def := TableDef{Headers: []string{"ID", "Name"}, StatusColumn: -1}
+	rows := [][]string{{"1", "First"}}
+
+	t.Run("zero match is exit 4", func(t *testing.T) {
+		f, out, _ := tableFormatter([]string{"zzz"}, true)
+		require.NoError(t, f.RenderTable(def, rows))
+		assert.Empty(t, out.String())
+		err := f.CheckFields()
+		require.Error(t, err)
+		assert.Equal(t, apierrors.ExitValidation, apierrors.ExitCodeFor(err))
+	})
+
+	t.Run("a match draws nothing and passes", func(t *testing.T) {
+		f, out, errOut := tableFormatter([]string{"name"}, true)
+		require.NoError(t, f.RenderTable(def, rows))
+		assert.Empty(t, out.String())
+		assert.NoError(t, f.CheckFields())
+		assert.Empty(t, errOut.String())
+	})
 }

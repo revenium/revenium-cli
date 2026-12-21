@@ -145,6 +145,9 @@ Manage the primary resources in your Revenium account. Most resource commands fo
 # List all AI models
 revenium models list
 
+# Search the catalogue by name and provider on the server
+revenium models list --search gpt-4o --provider OPENAI
+
 # Get a specific source
 revenium sources get vKab65
 
@@ -194,21 +197,23 @@ revenium teams prompt-capture set <team-id> --enabled true
 
 #### Team PR Health
 
-View and update the PR health thresholds for a team. The API returns *effective* values with its own defaults already applied, and carries no provenance, so the CLI cannot tell a configured value from a server default and does not guess. Both flags on `set` are required, and the CLI refuses `--aging-days >= --rotting-days` before sending anything. The `--fields Value` shown below names a table column, not a response key — see Field Filtering under Output Formats for what that means when `--json` is also passed.
+View and update the PR health thresholds for a team. The API returns *effective* values with its own defaults already applied, and carries no provenance, so the CLI cannot tell a configured value from a server default and does not guess. Both flags on `set` are required, and the CLI refuses `--aging-days >= --rotting-days` before sending anything. `--fields` takes a column header or a response key: `--fields Value` narrows the table to its values, and `--fields agingDays` selects that one setting in the table and under `--json`.
 
 ```sh
 revenium teams pr-health get <team-id>
 revenium teams pr-health get <team-id> --fields Value
+revenium teams pr-health get <team-id> --json --fields agingDays
 revenium teams pr-health set <team-id> --aging-days 14 --rotting-days 30
 ```
 
 #### Team Attribution Identity Policy
 
-Read and set how a team's AI activity is attributed to an identity. The policy is one of two values: `VERIFIED_DOMAIN_ONLY`, which accepts only identities on a domain the tenant has verified, and `ALLOW_SELF_ASSERTED_UNVERIFIED`, which accepts any structurally valid identity. The value is compared exactly, so lowercase spellings are refused before anything is sent. The `--fields Value` shown below names a table column, not a response key — see Field Filtering under Output Formats for what that means when `--json` is also passed.
+Read and set how a team's AI activity is attributed to an identity. The policy is one of two values: `VERIFIED_DOMAIN_ONLY`, which accepts only identities on a domain the tenant has verified, and `ALLOW_SELF_ASSERTED_UNVERIFIED`, which accepts any structurally valid identity. The value is compared exactly, so lowercase spellings are refused before anything is sent. `--fields Value` narrows the table to its value, and `--fields policy` selects the policy in the table and under `--json`.
 
 ```sh
 revenium teams attribution-identity-policy get <team-id>
 revenium teams attribution-identity-policy get <team-id> --fields Value
+revenium teams attribution-identity-policy get <team-id> --json --fields policy
 revenium teams attribution-identity-policy set <team-id> --policy VERIFIED_DOMAIN_ONLY
 revenium teams attribution-identity-policy set <team-id> --policy ALLOW_SELF_ASSERTED_UNVERIFIED
 ```
@@ -228,6 +233,7 @@ List, add and remove the verified domains for a team's tenant.
 ```sh
 revenium teams verified-domains list <team-id>
 revenium teams verified-domains list <team-id> --fields Domain
+revenium teams verified-domains list <team-id> --json --fields domain
 revenium teams verified-domains add <team-id> acme.example
 revenium teams verified-domains remove <team-id> acme.example
 revenium teams verified-domains remove <team-id> acme.example --yes
@@ -238,7 +244,7 @@ The verbs are `list | add | remove` rather than the `get | set` pair the sibling
 
 The domain travels exactly as you type it — no lowercasing, no trimming, no hostname format check. That matters most on `remove`, where the domain is matched against stored rows by the server: a client-side transform that disagreed with the server's would be a delete that quietly removed nothing while reporting success. If a removal returns a `404`, the domain as typed did not match a stored row.
 
-`add` takes no `--source` or `--join-policy` flag — the platform assigns both — but it renders them back, so you can see the join policy attached to the domain you just verified. `list` and `add` share one `Domain | Source | Join Policy` table. An empty collection is a normal answer, not an error: `No verified domains found for this team.` in table mode, and `[]` under `--json`. The `--fields Domain` shown above names a table column, not a response key — see Field Filtering under Output Formats for what that means when `--json` is also passed.
+`add` takes no `--source` or `--join-policy` flag — the platform assigns both — but it renders them back, so you can see the join policy attached to the domain you just verified. `list` and `add` share one `Domain | Source | Join Policy` table. An empty collection is a normal answer, not an error: `No verified domains found for this team.` in table mode, and `[]` under `--json`. `--fields Domain` works in both modes; under `--json` it selects the `domain` key.
 
 `remove` goes through the same confirmation prompt every destructive command uses when it runs interactively, and `--yes` skips it. The prompt reads:
 
@@ -286,7 +292,38 @@ revenium jobs types economics set <type> --file <path>    # replaces the WHOLE d
 revenium jobs types baselines list <type>                 # every version ever declared, newest first
 revenium jobs types baselines append <type>               # append-only; earlier versions never change
 revenium jobs types facts append <type> --file <path>     # append-only; no way to fetch a fact afterwards
+
+# Job type quality guardrail
+revenium jobs types guardrail get <type>                  # the quality guardrail, or 'No quality guardrail is set'
+revenium jobs types guardrail set <type> --min-quality 0.95 --min-samples 30  # creates it, or updates the one that exists
+revenium jobs types guardrail set <type> --min-quality 0.95 --allow-other-quality-rules  # create it beside another quality floor rule
+revenium jobs types guardrail delete <type>               # no-op when none is set
 ```
+
+A quality guardrail is the AI anomaly rule with metric `QUALITY_RATE`, alert type `THRESHOLD` and operator `LESS_THAN`, scoped by a single `TASK_TYPE IS <type>` filter. These commands find, change and delete only rules of that shape. Any other `QUALITY_RATE` rule scoped to the type alone, such as one with operator `LESS_THAN_OR_EQUAL_TO` or a single-value `TASK_TYPE IN` filter, is not treated as its guardrail: `get`, `set` and `delete` name it on stderr and never change it. `set` refuses to create a guardrail beside one that is also a floor, meaning alert type `THRESHOLD` with operator `LESS_THAN` or `LESS_THAN_OR_EQUAL_TO` (a missing alert type or operator counts as a floor), and lists each such rule by id and quoted name. The refusal offers `revenium anomalies update <id> --filter TASK_TYPE:IS:<type>` only for a listed rule that this update turns into the guardrail without changing anything else: one with alert type `THRESHOLD`, operator `LESS_THAN` and no filter on another dimension, and it names those rules. That flag replaces the rule's whole filter list and cannot change an operator, so for any other rule the refusal says why the rule cannot be converted in place. To keep the other rule and add the guardrail anyway, pass `--allow-other-quality-rules`; both rules can then alert on the same low quality, and `set` says so on stderr. Beside any other such rule, for example a `GREATER_THAN` or `RELATIVE_CHANGE` rule, `set` creates the guardrail and names the rule on stderr. The override never applies when two or more rules match the guardrail itself. Whether the console's Edit Job Type dialog shows a guardrail set here, and whether these commands find one set there, is not yet confirmed. `--min-quality` is a 0-1 rate (0.95 = 95%), and the guardrail fires when the job type's quality rate falls below it once at least `--min-samples` scored responses have arrived. The rule is found by its filter, never by name, so renaming it with `--name` does not lose it. `set` with no guardrail creates one and needs `--min-quality`; with one guardrail it updates that rule through GET → merge → PUT, changing only the flags you pass (`--min-quality`, `--min-samples`, `--period`, `--notify`, `--name`, `--enabled`); with two or more matching rules it refuses, lists every one by id and quoted name, and writes nothing. `--enabled=false` disables a guardrail without deleting it. When a guardrail is also scoped by filters on other dimensions, such as `MODEL IS gpt-4o`, `get`, `set` and `delete` say so on stderr (`delete` before it asks for confirmation), because it alerts only on the type's jobs that also match them. `--min-quality 0` is accepted but noted on stderr as a floor that never fires; use `--enabled=false` to pause a guardrail. An empty or blank `--name` is refused before any request.
+
+**Prerequisite.** The platform accepts a quality guardrail only for a job type whose economics contract declares the `quality_rate` metric with resolution `PER_JOB`. A declaration with resolution `PERIOD` does not count. The guardrail measures the per-job `quality_rate` outcome metrics reported for the type, so without the declaration it would never fire. Check the contract with `revenium jobs types economics get <type>`. To fix it, add an entry with `"key": "quality_rate"` and `"resolution": "PER_JOB"` to the document's `metrics` array and apply it with `revenium jobs types economics set <type> --file <path>`, running it with `--dry-run` first. Until then, `guardrail set` exits 4 with the platform's rejection followed by these steps.
+
+The CLI sends the rate to the API as a percentage (0.95 is sent as `95`) and sends no `isPercentage`; a guardrail written this way was observed to alert only when quality fell below its floor.
+
+#### Anomaly rules
+
+Rules can be scoped with a repeatable `--filter DIMENSION:OPERATOR:VALUE`.
+
+```sh
+# Scope a rule to one job type
+revenium anomalies create --name "claim-review cost" --threshold 100 --filter TASK_TYPE:IS:claim-review
+# IN takes a comma list and matches any of the values
+revenium anomalies create --name "review cost" --threshold 100 --filter TASK_TYPE:IN:claim-review,triage
+# Any --filter replaces the rule's whole filter list
+revenium anomalies update <anomaly-id> --filter MODEL:IS:gpt-4o
+# Remove every filter
+revenium anomalies update <anomaly-id> --clear-filters
+# Scored quality samples a QUALITY_RATE rule needs before it can fire
+revenium anomalies update <anomaly-id> --min-sample-count 30
+```
+
+Dimensions and operators are validated locally before any request is sent, `--help` lists them, IN takes at most 50 values, and `--clear-filters` cannot be combined with `--filter`. `revenium alerts create` accepts the same `--filter` and `--min-sample-count` flags. A `--metric-type QUALITY_RATE` rule with no TASK_TYPE filter covers every job type, so both create commands print a warning on stderr saying so and still create the rule. The warning points to `revenium jobs types guardrail set`, which takes `--min-quality` as a 0-1 rate, whereas a rule scoped with `--filter TASK_TYPE:IS:<type>` reads its `--threshold` as a percent (95 = 95%), not a 0-1 rate. Both create commands also print a note on stderr when a `QUALITY_RATE` `--threshold` is above 0 and at most 1, because `--threshold 0.95` means 0.95%, not 95%. `revenium anomalies update` warns when `--filter` or `--clear-filters` leaves a QUALITY_RATE rule with no TASK_TYPE filter, and `--dry-run` notes the same risk. Such a rule covers every job type, and `revenium jobs types guardrail` does not find it. `--clear-filters=false` leaves the filters alone and prints neither. Updates are GET → merge → PUT: the CLI reads the rule, applies only the flags you passed and writes the whole rule back, so fields you do not name, including its filters and sample floor, are kept.
 
 #### Guardrails
 
@@ -296,8 +333,8 @@ Manage cost-control budget rules and inspect runtime enforcement state.
 # Budget rules (full CRUD; update uses PATCH)
 revenium guardrails budget-rules list
 revenium guardrails budget-rules get <id>
-revenium guardrails budget-rules create --name "Daily $50" --threshold 50.00
-revenium guardrails budget-rules update <id> --threshold 75.00
+revenium guardrails budget-rules create --name "Daily cap" --description "Caps daily spend" --metric-type TOTAL_COST --window-type DAILY --action BLOCK --warn-threshold 40 --hard-limit 50
+revenium guardrails budget-rules update <id> --name "Daily cap v2"
 revenium guardrails budget-rules delete <id>
 
 # Read-only enforcement state
@@ -308,6 +345,8 @@ revenium guardrails enforcement-events list               # audit trail of enfor
 revenium guardrails org-unit-group-preview --parent-org-unit-id 40
 revenium guardrails org-unit-group-preview --parent-org-unit-id 40 --json
 ```
+
+`budget-rules create` needs `--name`, `--description`, `--metric-type`, `--window-type`, `--action`, `--warn-threshold` and `--hard-limit`. `--action` takes `BLOCK` or `WARN_ONLY`. `--group-by` is optional and is sent only when you give it. The API has refused a grouping on a `BLOCK` rule, so leave `--group-by` out of a blocking rule.
 
 `org-unit-group-preview` answers the question you ask *before* creating a department-scoped budget rule: how many direct sub-teams would such a rule independently cap? **It creates nothing.** It is a read that happens to be sent as a `POST`, so it carries no confirmation prompt and no `--dry-run` — there is nothing to confirm and nothing to preview. Creating the budget rule is a separate `revenium guardrails budget-rules create` call.
 
@@ -320,7 +359,7 @@ Request failed (HTTP 422): Department budgets not enabled for this team
 This preview requires both the org-unit-budgets-enabled and org-unit-attribution-enabled feature flags to be enabled for this team. Contact Revenium support to enable them.
 ```
 
-An org unit with no direct sub-teams is a real answer rather than an empty result, and reads as `This org unit has no direct sub-teams, so a department-scoped budget rule would cap nothing.` One caveat: `--fields` does not narrow this command's table output, because it renders two sections below a single output-mode branch and only the branch honours the filter; use `--json` when you need to select fields from this command.
+An org unit with no direct sub-teams is a real answer rather than an empty result, and reads as `This org unit has no direct sub-teams, so a department-scoped budget rule would cap nothing.` `--fields label` narrows the Sub-teams table to its Label column.
 
 #### Organizations
 
@@ -345,8 +384,14 @@ Find resources by attribute instead of ID:
 ```sh
 revenium subscribers lookup --email user@example.com
 revenium users lookup --email user@example.com
-revenium models lookup --name gpt-4
+revenium models lookup --name openai/gpt-4o-mini
+revenium models lookup --name gpt-4o-mini --provider OPENAI
+revenium metrics completions get txn-abc123
 ```
+
+`models lookup` and `metrics completions get` give one of three answers. One match prints the record (one JSON object under `--json`). No match exits 3. Several matches exit 4 and are listed on stderr, and the CLI never picks one. To settle several matches, narrow `models lookup` with `--provider` (the server ignores its case), or list every candidate as data with `revenium models list --search <name> --json` or `revenium metrics completions --transaction-id <id> --json`.
+
+`models lookup --name` matches the exact name, ignoring case, and accepts names containing `/`. `metrics completions get` takes the transactionId you sent, or the hashed id shown in `--json` output. It refuses a UUID with exit 4, because a UUID is the event id a metering send returns, not the id of a stored completion. Some SDKs use UUIDs as transactionIds, so the refusal points you to `--transaction-id`. `.`, `..`, `reference-data` and `export` are the API's own routes beside the hashed id, so they are never read as a hashed id, and a hashed-id answer that carries no id exits 3 as no match.
 
 ### Monitoring
 
@@ -359,17 +404,31 @@ revenium metrics ai
 # Completion metrics with custom time range
 revenium metrics completions --from 2024-01-01T00:00:00Z --to 2024-01-31T23:59:59Z
 
+# Completions by the transactionId or traceId you sent (all time unless --from/--to is given)
+revenium metrics completions --transaction-id txn-abc123
+revenium metrics completions --trace-id trace-abc123
+
+# Traces that started in the last 24 hours, or in a window (start included, end excluded)
+revenium metrics traces
+revenium metrics traces --from 2026-11-01T00:00:00Z --to 2026-11-08T00:00:00Z
+
+# One trace by its id, in the list or in full
+revenium metrics traces --trace-id 20261002_021228_a0bfe9
+revenium metrics traces get 20261002_021228_a0bfe9
+
+# Traces from one agent (filtered on the client)
+revenium metrics traces --agent Hermes
+
 # Other metric types
 revenium metrics audio
 revenium metrics image
 revenium metrics video
-revenium metrics traces
 revenium metrics squads
 revenium metrics api
 revenium metrics tool-events
 ```
 
-All metrics commands support `--from` and `--to` flags for filtering by time range (ISO 8601 format).
+All metrics commands support `--from` and `--to` flags for filtering by time range (ISO 8601 format). `revenium metrics traces` reaches back at most twelve months, the widest period its API serves, and keeps only the traces that started inside the window.
 
 **Skill usage.**
 
@@ -408,6 +467,28 @@ Intervals are listed **current first**, in the order the platform returns them �
 The table carries four columns — `Effective From`, `Ticket`, `Title` and `Splits` — and those are the fields *every* caller receives. A response to a management-plane credential also carries write provenance (which API key wrote the attribution, who created and modified it, and the subscriber's email); a narrower metering-scoped credential is not sent those fields at all. Rather than show one caller four permanently blank columns, the table renders the fields common to both and `--json` emits the intervals as a JSON array carrying every field the caller's credential plane received — which is where a management-plane caller reads the provenance the table omits, so the four-column table stays lossless. That array is the same top-level type whether the session has intervals or none, so a script parses either state without branching on shape. The HAL collection envelope — the `_embedded` wrapper and the collection-level `_links` — is unwrapped rather than republished; this operation declares no pagination for those links to drive.
 
 `Splits` is a count, not a list. An interval split across several tickets shows how many members it has — `3` — and an em dash when there is no split; the members, with their weights, are available under `--json`. A session with nothing recorded prints `No attribution intervals recorded for this session.`, which is an ordinary answer rather than an error.
+
+### System Log
+
+The System log records how the platform processed your data, for example an AI completion metric that failed or was priced at $0, a line item with no subscriber credential, or a job that was created. It is read from an undocumented endpoint: no published Revenium API spec describes it, so it may change without notice.
+
+```sh
+# Entries from the last 24 hours
+revenium logs system list
+
+# Processing failures in a time range
+revenium logs system list --status FAILURE --from 2026-09-18T00:00:00Z --to 2026-09-19T00:00:00Z
+
+# Every AI completion processing entry
+revenium logs system list --operation AI_COMPLETION_METRIC_PROCESSING
+
+# One entry in full, including its details
+revenium logs system get <log-id>
+```
+
+Entries are listed newest first, and both ends of the window are always sent: with neither flag the window is the last 24 hours, `--from` alone runs to now, and `--to` alone covers the 24 hours before it. A window that starts in the future exits 4 before any request, because no entry can match it: a `--from` ahead of now, or a `--to` alone whose 24 hours start at or after now. A future `--to` whose window starts in the past is accepted. Surrounding spaces are removed from a filter value before it is sent. `--status` is sent upper-cased, and the server names the values it accepts when it refuses one. `--operation` keeps only exact matches, ignoring case, after the server's search, and fetches every page to find them. `--agent` and `--provider` are applied by the server; `--provider` is not yet confirmed against live data.
+
+The table shows ID, Created, Operation, Status, Transaction ID, Trace ID, Reference and Details. Transaction ID and Trace ID are filled only when details holds `transactionId=<id>` or `traceId=<id>` (a colon also works); otherwise they are blank, never guessed. A token joined to a longer name, such as `parent_traceId=`, is not the entry's id; an id in quotes or brackets is shown without them; and an id longer than 255 characters, or one holding a control or format character, is left blank; a later `transactionId=` or `traceId=` token in the same details never takes its place. Reference is the value an entry's details give as (reference: ...). It is shown as written, in its own column, because the API does not say what it refers to. Control characters and Unicode format characters, such as bidi overrides and zero-width characters, are removed from table cells. Details is cut to 60 characters in the table; `revenium logs system get <log-id>` shows it whole, with the entry's suggested action, and `--json` prints entries as the API returns them. The `<log-id>` is the ID column of the list.
 
 ### Metering
 
@@ -613,19 +694,30 @@ revenium models list --output json | jq '.[].name'
 
 ### Field Filtering
 
-Use `--fields` to limit the fields included in output. The flag is accepted in both modes, but the two modes match different vocabularies:
+Use `--fields` to limit output to the columns or keys you name:
 
-- **Table mode** — `--fields` names **column headers**, and matches them case-insensitively. `--fields Value` and `--fields value` select the same column.
-- **JSON mode** — `--fields` names the raw response keys the API sends, and matches them case-sensitively. A payload carrying `agingDays` is selected by `--fields agingDays` and by nothing else.
-
-A column header that is not also a response key therefore narrows the table but produces an **empty document** when combined with `--json`. `--fields Value` on `teams pr-health get` and on `teams attribution-identity-policy get`, and `--fields Domain` on `teams verified-domains list`, are all of that kind: each filters the table as you expect and each yields `{}` (or `[{}]`) under `--json`, because the response has no key spelled that way. Avoid pairing a column header with `--json` until the two vocabularies are unified — name the response key instead, or drop `--fields` and select with `jq`.
+- A name matches a column header or a top-level response key, ignoring case, spaces and punctuation. `--fields ID,name` and `--fields id,Name` are the same list, and `--fields join-policy` matches both the `Join Policy` column and the `joinPolicy` key.
+- Under `--json` a name selects a top-level key. In a table it selects a column by its header, and in a key/value table such as `teams pr-health get` the row for a top-level key (`--fields agingDays`); `--fields Value` selects the value column.
+- A key selects the same data in both outputs when the table shows it as a column or as a key/value row. A column header that is not a key, such as `Engineer`, selects only in a table. A key the table does not show, such as `_links`, or shows under other names, such as a job type's `currentBaseline` in `jobs types economics get`, selects only under `--json`. Which keys a table shows can depend on the response: `jobs types economics get` shows `monetization` as one row when a job type declares none, and as five rows such as `Monetization Category` when it declares one, so `--fields monetization` selects in its table only in the first case.
+- A line that describes a table, such as a hint, a caption, a count, a total or a compile time, prints only when that table is drawn. A block that shows another part of the response follows that part's key: `guardrails budget-rules get` prints its `Filters:` and `Notification channels:` blocks only when no list is given or the list names `filters` or `notificationChannelIds`, the keys `--json` selects for the same data. A selected block with nothing in it prints its heading and `(none)`, so an empty block is not mistaken for nothing printed.
+- Only top-level keys can be named. Nested paths such as `organization.label` are not supported.
+- Output keeps the API's key names and the command's own column, row and section order, whatever order you list the names in.
+- A name that matches nothing prints a warning on stderr. When no name matches anything, a read command prints nothing on stdout and exits 4. A command that has already made its change (a create, update, delete, upload or download) never fails because of `--fields`: it prints its full output, names the unmatched fields on stderr and exits 0.
+- Output that is only a sentence, such as an empty state, or an empty list has nothing to select, so the list is not judged there and the command exits 0. Some sentences are judged against the columns of the table they replace. One kind stands in for an empty section of a longer output, such as `By Engineer` in `billing vcs-pr-health` or `Metrics` in `jobs types economics get`. Another is the empty state of a command whose output is otherwise a table: the sentence `guardrails org-unit-group-preview` prints for an org unit with no direct sub-teams, judged against the Sub-teams table's `ID` and `Label` columns, and the empty states of `billing vcs-prs-by-org-unit` and `guardrails enforcement-rules get`, with the total or compile time printed beside them. In a table, `--fields label` prints the org-unit sentence, and an unmatched list exits 4 and prints nothing on stdout, as it does under `--json`.
+- A `--dry-run` preview is printed whole, with a note on stderr that `--fields` applies to the real run.
 
 ```sh
-# Only return id and name in JSON output — both are response keys
+# Only return id and name in JSON output
 revenium sources list --output json --fields id,name
 
 # Filter table columns
 revenium sources list --fields id,name,status
+
+# Column headers select the same data under JSON
+revenium sources list --fields ID,Name --output json
+
+# A response key selects its row in a key/value table
+revenium teams pr-health get <team-id> --fields agingDays
 ```
 
 ### Quiet Mode
@@ -686,14 +778,14 @@ Dump the full CLI command tree as machine-readable JSON with `revenium schema`. 
 revenium schema
 ```
 
-The output includes all commands with their flags (types, defaults, required markers), mutating annotations, and exit code definitions.
+The output includes all commands with their flags (types, defaults, required markers), mutating annotations, and exit code definitions. Commands built on an endpoint no published Revenium API spec describes carry `"undocumented": true`; today those are `logs system`, `logs system list` and `logs system get`.
 
 ## Global Flags
 
 | Flag            | Short | Description                                           |
 |-----------------|-------|-------------------------------------------------------|
 | `--output`      |       | Output format: `json` or `table` (default `table`)    |
-| `--fields`      |       | Comma-separated list of fields to include in output   |
+| `--fields`      |       | Column headers or response keys to include (top-level keys only) |
 | `--dry-run`     |       | Preview the action without executing it                |
 | `--verbose`     | `-v`  | Enable verbose output (shows HTTP requests/responses)  |
 | `--quiet`       | `-q`  | Suppress non-error output                              |
@@ -732,6 +824,19 @@ $ revenium sources list -v
 ...
 ```
 
+When a call fails, `-v` also prints the request id headers the platform returned (`x-amzn-requestid`, plus `x-amz-apigw-id` and `x-amzn-errortype` when present) and the response body. The body is truncated to 4 KiB, your API key and other credential-looking values such as bearer tokens and `rev_mk_` keys are masked, and terminal control characters are removed. Quote the request id when you contact support. Without `-v`, error output is unchanged.
+
+```
+$ revenium sources get bad-id -v
+> GET https://api.revenium.ai/profitstream/v2/api/sources/bad-id?teamId=abc123
+> x-api-key: ****7f3f
+< 400 Bad Request
+< x-amzn-requestid: 0b6f3c2a-8d41-4e5f-9a7b-2c1d3e4f5a6b
+< x-amz-apigw-id: Xk3pQ9aLmHcEb2w=
+< Body: {"details":{},"error":"Bad Request","message":"Failed to decode hashed Id: [bad-id]","path":"/profitstream/v2/api/sources/bad-id","status":400,"timestamp":"2026-01-15T10:30:00.000+00:00"}
+...
+```
+
 ## Error Handling
 
 The CLI provides clear, actionable error messages:
@@ -741,6 +846,8 @@ The CLI provides clear, actionable error messages:
 - **Resource not found** — the requested resource doesn't exist
 - **Server errors** — suggests retrying or contacting support
 - **Network errors** — prompts you to check connectivity
+- **Metering key used for a read** — explains that `rev_mk_` metering keys can send usage data but cannot read it back, and that reading needs an API key; the key itself is never printed
+- **Unrecognised list response** — if a list response does not contain a collection the CLI recognises, the command exits 1 and names the keys the response contained, instead of reporting an empty list
 
 ### Exit Codes
 
@@ -751,8 +858,8 @@ The CLI uses semantic exit codes for scripting and automation:
 | 0    | Success                          |
 | 1    | General / unknown error          |
 | 2    | Authentication error (401/403)   |
-| 3    | Resource not found (404)         |
-| 4    | Validation error (400/422)       |
+| 3    | Resource not found (404), or a lookup that matched nothing |
+| 4    | Validation error (400/422), a `--fields` list that matched nothing in a read command's output, or a lookup that matched several records |
 | 5    | Network / connection failure     |
 
 ```sh
@@ -769,6 +876,8 @@ In JSON mode, errors are written to stderr as structured JSON including the exit
   "exit_code": 3
 }
 ```
+
+The `error` field carries the full message, including any explanation the CLI adds to the server's error.
 
 ### Input Validation
 

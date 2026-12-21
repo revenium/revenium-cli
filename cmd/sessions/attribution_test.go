@@ -16,6 +16,7 @@ import (
 
 	"github.com/revenium/revenium-cli/cmd"
 	"github.com/revenium/revenium-cli/internal/api"
+	apierrors "github.com/revenium/revenium-cli/internal/errors"
 	"github.com/revenium/revenium-cli/internal/output"
 )
 
@@ -630,4 +631,63 @@ func TestSessionsAttributionJSONShapeIsStableAcrossStates(t *testing.T) {
 	require.Len(t, tie, 2)
 	assert.Equal(t, "TICKET-EQ1", tie[0]["ticketId"], "a tie keeps the server's relative order")
 	assert.Equal(t, "TICKET-EQ2", tie[1]["ticketId"])
+}
+
+// TestSessionsAttributionFieldsSelectsKeys pins what --fields answers under
+// --json: a response key, or a header that normalises to one, selects that
+// key; a header whose key is spelled differently (Ticket, for ticketId) is
+// refused with exit 4 and nothing on stdout, never [{}]. Table output still
+// narrows to the Ticket column, as before.
+func TestSessionsAttributionFieldsSelectsKeys(t *testing.T) {
+	const body = `{"_embedded":{"objectList":[
+		{"effectiveFrom":"2026-02-01T00:00:00Z","ticketId":"TICKET-A","ticketTitle":"Alpha"}
+	]}}`
+
+	run := func(t *testing.T, jsonMode bool, fields ...string) string {
+		t.Helper()
+		srv, _ := attributionStub(t, body)
+		var buf bytes.Buffer
+		require.NoError(t, runAttribution(t, srv, &buf, jsonMode, func(f *output.Formatter) {
+			f.SetFields(fields)
+		}, "sess-1"))
+		return buf.String()
+	}
+	decode := func(t *testing.T, out string) []interface{} {
+		t.Helper()
+		var v []interface{}
+		require.NoError(t, json.Unmarshal([]byte(out), &v), "stdout must be one JSON array: %q", out)
+		return v
+	}
+
+	t.Run("json key", func(t *testing.T) {
+		out := run(t, true, "ticketId")
+		assert.Equal(t, []interface{}{
+			map[string]interface{}{"ticketId": "TICKET-A"},
+		}, decode(t, out))
+		assert.NoError(t, cmd.Output.CheckFields())
+	})
+
+	t.Run("json header that names a key", func(t *testing.T) {
+		out := run(t, true, "Effective From")
+		assert.Equal(t, []interface{}{
+			map[string]interface{}{"effectiveFrom": "2026-02-01T00:00:00Z"},
+		}, decode(t, out))
+		assert.NoError(t, cmd.Output.CheckFields())
+	})
+
+	t.Run("json header with no matching key refused", func(t *testing.T) {
+		out := run(t, true, "Ticket")
+		assert.Empty(t, out, "a total miss must write nothing to stdout")
+		err := cmd.Output.CheckFields()
+		require.Error(t, err)
+		assert.Equal(t, 4, apierrors.ExitCodeFor(err))
+		assert.Contains(t, err.Error(), `"Ticket"`)
+		assert.Contains(t, err.Error(), "ticketId")
+	})
+
+	t.Run("table header still narrows", func(t *testing.T) {
+		out := run(t, false, "Ticket")
+		assert.Equal(t, [][]string{{"Ticket"}, {"TICKET-A"}}, tableCells(out))
+		assert.NoError(t, cmd.Output.CheckFields())
+	})
 }

@@ -13,10 +13,10 @@ func newUpdateCmd() *cobra.Command {
 	var label, chartType, description string
 
 	c := &cobra.Command{
-		Use:   "update <id>",
-		Short: "Update a chart definition",
+		Use:         "update <id>",
+		Short:       "Update a chart definition",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
 		Example: `  # Update a chart definition label
   revenium charts update chart-123 --label "New Label"
 

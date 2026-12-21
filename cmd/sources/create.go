@@ -11,7 +11,7 @@ func newCreateCmd() *cobra.Command {
 	var name, typ, description, version string
 
 	c := &cobra.Command{
-		Use:   "create",
+		Use:         "create",
 		Short:       "Create a new source",
 		Annotations: map[string]string{"mutating": "true"},
 		Example: `  # Create a source

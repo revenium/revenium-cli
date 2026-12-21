@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	apierrors "github.com/revenium/revenium-cli/internal/errors"
 )
 
 var fromFlag string
@@ -83,6 +85,11 @@ func init() {
 
 // normalizeDateFlag parses a date string, appending "Z" if no timezone is present,
 // and stores the normalized value back into the flag variable.
+//
+// A value it cannot read is refused with a *apierrors.ValidationError, so it
+// exits 4 like every other client-side refusal. metrics.Cmd's hook is the
+// first code to read --from and --to, so this function decides the exit code
+// for every metrics command under that hook.
 func normalizeDateFlag(name string, flag *string) error {
 	if *flag == "" {
 		return nil
@@ -97,16 +104,35 @@ func normalizeDateFlag(name string, flag *string) error {
 		*flag = withZ
 		return nil
 	}
-	return fmt.Errorf("--%s %q is not valid ISO 8601 format (expected e.g. 2025-01-01T00:00:00Z)", name, *flag)
+	return &apierrors.ValidationError{Message: fmt.Sprintf("--%s %q is not valid ISO 8601 format (expected e.g. 2025-01-01T00:00:00Z)", name, *flag)}
+}
+
+// pathOption adjusts how buildPath applies the --from/--to window.
+type pathOption int
+
+// omitDefaultWindow sends no window at all when neither --from nor --to is
+// set, instead of the last 24 hours, because a record found by its id can be
+// older than a day. An explicit --from or --to is still sent.
+const omitDefaultWindow pathOption = 1
+
+// hasPathOption reports whether want is among opts.
+func hasPathOption(opts []pathOption, want pathOption) bool {
+	for _, o := range opts {
+		if o == want {
+			return true
+		}
+	}
+	return false
 }
 
 // buildPath constructs the API path with time range query parameters.
-// When --from and --to are both empty, defaults to last 24 hours.
-func buildPath(base string) string {
+// When --from and --to are both empty, defaults to last 24 hours, unless
+// omitDefaultWindow is passed, in which case no window is sent.
+func buildPath(base string, opts ...pathOption) string {
 	from := fromFlag
 	to := toFlag
 
-	if from == "" && to == "" {
+	if from == "" && to == "" && !hasPathOption(opts, omitDefaultWindow) {
 		now := time.Now().UTC()
 		to = now.Format(time.RFC3339)
 		from = now.Add(-24 * time.Hour).Format(time.RFC3339)

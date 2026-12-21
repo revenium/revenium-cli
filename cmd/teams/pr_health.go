@@ -37,6 +37,7 @@ func initPrHealth() {
 var prHealthTableDef = output.TableDef{
 	Headers:      []string{"Setting", "Value"},
 	StatusColumn: -1,
+	KeyValue:     true,
 }
 
 // renderPrHealthSettings renders PR health settings as a key-value table or JSON.
@@ -47,10 +48,18 @@ var prHealthTableDef = output.TableDef{
 //     and without the sort the rendered row order is random per run.
 //
 // The third argument to Render is the untouched server payload: that is what
-// --json emits, which is what keeps the table lossless. Routing through
-// cmd.Output.Render (rather than RenderTable directly) is also what makes
-// --fields actually narrow the columns (D-31-33 / T-30-11).
+// --json emits, which is what keeps the table lossless. --fields is applied
+// inside the formatter, so a header name (Setting, Value) selects a column and
+// a response key (agingDays, rottingDays) selects its row, in table output and
+// under --json alike.
 func renderPrHealthSettings(settings map[string]interface{}) error {
+	return cmd.Output.Render(prHealthTableDef, prHealthSettingsRows(settings), settings)
+}
+
+// prHealthSettingsRows builds the Setting | Value rows renderPrHealthSettings
+// draws, skipping `_links` and sorted by key. `pr-health get` also passes them
+// to SelectsAny so its caption prints only above a table that is drawn.
+func prHealthSettingsRows(settings map[string]interface{}) [][]string {
 	var rows [][]string
 	for key, val := range settings {
 		if key == "_links" {
@@ -61,5 +70,5 @@ func renderPrHealthSettings(settings map[string]interface{}) error {
 	sort.Slice(rows, func(i, j int) bool {
 		return rows[i][0] < rows[j][0]
 	})
-	return cmd.Output.Render(prHealthTableDef, rows, settings)
+	return rows
 }

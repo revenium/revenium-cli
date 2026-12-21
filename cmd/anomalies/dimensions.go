@@ -54,16 +54,19 @@ func newDimensionsCmd() *cobra.Command {
 				return err
 			}
 
-			if !cmd.Output.IsJSON() {
-				fmt.Fprintln(c.OutOrStdout(), "(use --json for full detail, including provider/workspace/model names)")
-			}
-
 			rows := [][]string{{
 				countStr(resp, "providers"),
 				countStr(resp, "workspaces"),
 				countStr(resp, "models"),
 				countStr(resp, "supportedDimensions"),
 			}}
+
+			// The hint qualifies the table, so it prints only when the
+			// --fields selection keeps the table. It goes to the formatter's
+			// writer, which drops it under --quiet together with the table.
+			if !cmd.Output.IsJSON() && cmd.Output.SelectsAny(dimensionsTableDef, rows) {
+				fmt.Fprintln(cmd.Output.Writer(), "(use --json for full detail, including provider/workspace/model names)")
+			}
 			return cmd.Output.Render(dimensionsTableDef, rows, resp)
 		},
 	}

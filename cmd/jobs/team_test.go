@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -174,6 +175,62 @@ var sc5Cases = []sc5Case{
 			// at all. Writing a body here would make the row pass against a
 			// facts_append.go that decoded the response.
 			w.WriteHeader(http.StatusCreated)
+		},
+	},
+	{
+		// Phase 33 / JOBS-21. The job type travels in the TASK_TYPE filter
+		// value, not the URL, so escapedPath is the bare anomaly path for
+		// BOTH the lookup GET and the create POST: this row pins that no
+		// part of the type — not even the "/" in "acme/review" — leaks into
+		// the path.
+		name:        "guardrail set",
+		ctor:        newGuardrailSetCmd,
+		path:        []string{"types", "guardrail", "set"},
+		escapedPath: "/v2/api/sources/ai/anomaly",
+		prepare: func(t *testing.T) []string {
+			t.Helper()
+			resetGuardrailSetFlags(t)
+			// A LEGAL rate on purpose: an illegal one would be refused by
+			// local validation and the negative half would pass on an
+			// error the team guard had nothing to do with.
+			return []string{"--min-quality", "0.95"}
+		},
+		respond: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodGet {
+				fmt.Fprint(w, pagedAnomalies(0, 0))
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			b, _ := json.Marshal(anomalyRule("rule-sc5", "acme-review", nil))
+			_, _ = w.Write(b)
+		},
+	},
+	{
+		// Phase 33 / JOBS-21 SC2. A read: the lookup GET is its only
+		// request, and the empty list it is served reaches the empty-state
+		// sentence, so the happy path needs no rule.
+		name:        "guardrail get",
+		ctor:        newGuardrailGetCmd,
+		path:        []string{"types", "guardrail", "get"},
+		escapedPath: "/v2/api/sources/ai/anomaly",
+		respond: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, pagedAnomalies(0, 0))
+		},
+	},
+	{
+		// Phase 33 / JOBS-21, D-33-02. Served an empty list, delete makes
+		// the lookup GET and no DELETE (nothing matches), so the guard tests
+		// see one team-scoped request and never need --yes. Any DELETE would
+		// carry the rule id, not the type, in its path, and fail escapedPath.
+		name:        "guardrail delete",
+		ctor:        newGuardrailDeleteCmd,
+		path:        []string{"types", "guardrail", "delete"},
+		escapedPath: "/v2/api/sources/ai/anomaly",
+		respond: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, pagedAnomalies(0, 0))
 		},
 	},
 }

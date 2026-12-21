@@ -32,6 +32,7 @@ func initPromptCapture() {
 var promptCaptureTableDef = output.TableDef{
 	Headers:      []string{"Setting", "Value"},
 	StatusColumn: -1,
+	KeyValue:     true,
 }
 
 // renderPromptSettings renders prompt capture settings as a key-value table or JSON.

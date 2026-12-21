@@ -25,7 +25,10 @@ func newVerifiedDomainsListCmd() *cobra.Command {
   revenium teams verified-domains list team-123 --json
 
   # Show only the domain column
-  revenium teams verified-domains list team-123 --fields Domain`,
+  revenium teams verified-domains list team-123 --fields Domain
+
+  # Show only the domains, as JSON
+  revenium teams verified-domains list team-123 --json --fields domain`,
 		RunE: func(c *cobra.Command, args []string) error {
 			path := fmt.Sprintf("/v2/api/teams/%s/settings/verified-domains", url.PathEscape(args[0]))
 

@@ -45,7 +45,10 @@ value would be a real contract break and is shown as one rather than masked.`,
   revenium teams attribution-identity-policy get team-123 --json
 
   # Show only the values
-  revenium teams attribution-identity-policy get team-123 --fields Value`,
+  revenium teams attribution-identity-policy get team-123 --fields Value
+
+  # Show only the policy, as JSON
+  revenium teams attribution-identity-policy get team-123 --json --fields policy`,
 		RunE: func(c *cobra.Command, args []string) error {
 			path := fmt.Sprintf("/v2/api/teams/%s/settings/attribution-identity-policy", url.PathEscape(args[0]))
 
