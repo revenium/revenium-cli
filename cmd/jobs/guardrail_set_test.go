@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/revenium/revenium-cli/cmd"
+	apierrors "github.com/revenium/revenium-cli/internal/errors"
 	"github.com/revenium/revenium-cli/internal/output"
 )
 
@@ -448,6 +449,8 @@ func TestGuardrailSetNeverDuplicates(t *testing.T) {
 		assert.Contains(t, msg, `found 2 quality guardrails for job type "claim-review"; refusing to choose one:`)
 		assert.Contains(t, msg, "  rule-a  \"First\"\n  rule-b  \"Second\"\n")
 		assert.Contains(t, msg, "revenium anomalies delete <id>")
+		assert.Equal(t, apierrors.ExitValidation, apierrors.ExitCodeFor(err),
+			"a lookup that matched several guardrails must exit 4, not 1")
 	})
 }
 

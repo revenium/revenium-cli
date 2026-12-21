@@ -14,6 +14,7 @@ import (
 
 	"github.com/revenium/revenium-cli/cmd"
 	"github.com/revenium/revenium-cli/internal/api"
+	apierrors "github.com/revenium/revenium-cli/internal/errors"
 	"github.com/revenium/revenium-cli/internal/output"
 )
 
@@ -326,7 +327,9 @@ func lookupGuardrail(ctx context.Context, jobType string) (rule map[string]inter
 		fmt.Fprintf(&b, "  %s  %q\n", terminalSafeID(str(m, "id")), guardrailName(m))
 	}
 	b.WriteString("Keep one: change it with 'revenium anomalies update <id>' and remove the rest with 'revenium anomalies delete <id>'.")
-	return nil, nil, fmt.Errorf("%s", b.String())
+	// A lookup that matched several records is a ValidationError (exit 4),
+	// not a plain error (exit 1), so scripts can tell this refusal apart.
+	return nil, nil, &apierrors.ValidationError{Message: b.String()}
 }
 
 // describeNearGuardrail renders the part of a near-miss that differs from the
