@@ -13,10 +13,10 @@ func newUpdateCmd() *cobra.Command {
 	var name, description string
 
 	c := &cobra.Command{
-		Use:   "update <id>",
+		Use:         "update <id>",
 		Short:       "Update a product",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
 		Example: `  # Update a product name
   revenium products update prod-123 --name "New Name"
 

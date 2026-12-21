@@ -24,6 +24,7 @@ func init() {
 var roiTableDef = output.TableDef{
 	Headers:      []string{"Metric", "Value"},
 	StatusColumn: -1,
+	KeyValue:     true,
 }
 
 // newROICmd builds `revenium jobs roi <agenticJobId>`.

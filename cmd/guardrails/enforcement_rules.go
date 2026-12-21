@@ -33,16 +33,26 @@ var enforcementRulesTableDef = output.TableDef{
 }
 
 // renderEnforcementRules renders a compiled-enforcement-rules payload as a multi-row table
-// preceded by a "Compiled at: <ts>" metadata header (non-JSON only). RESEARCH §"Render code sketch".
+// preceded by a "Compiled at: <ts>" line (non-JSON only).
+//
+// The Compiled at line describes the table, so it prints only when the --fields
+// selection keeps the table: a list that matches no column prints nothing at all
+// and exits 4, the same as under --json. With no rules the compile time and a
+// sentence stand in for the table, so they are judged against its columns: a
+// list that matches none of them prints nothing and exits 4.
 func renderEnforcementRules(out io.Writer, payload map[string]interface{}) error {
 	if cmd.Output.IsJSON() {
 		return cmd.Output.RenderJSON(payload)
 	}
-	if compiledAt := str(payload, "compiledAt"); compiledAt != "" {
-		fmt.Fprintf(out, "Compiled at: %s\n\n", compiledAt)
-	}
+	compiledAt := str(payload, "compiledAt")
 	rulesRaw, _ := payload["rules"].([]interface{})
 	if len(rulesRaw) == 0 {
+		if !cmd.Output.SelectsAny(enforcementRulesTableDef, nil) {
+			return nil
+		}
+		if compiledAt != "" {
+			fmt.Fprintf(out, "Compiled at: %s\n\n", compiledAt)
+		}
 		fmt.Fprintln(out, "No enforcement rules compiled.")
 		return nil
 	}
@@ -64,6 +74,12 @@ func renderEnforcementRules(out io.Writer, payload map[string]interface{}) error
 			str(r, "action"),
 			mode,
 		}
+	}
+	if !cmd.Output.SelectsAny(enforcementRulesTableDef, rows) {
+		return nil
+	}
+	if compiledAt != "" {
+		fmt.Fprintf(out, "Compiled at: %s\n\n", compiledAt)
 	}
 	return cmd.Output.Render(enforcementRulesTableDef, rows, payload)
 }

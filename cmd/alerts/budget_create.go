@@ -17,8 +17,8 @@ func newBudgetCreateCmd() *cobra.Command {
 	)
 
 	c := &cobra.Command{
-		Use:   "create",
-		Short: "Create a budget alert by configuring a cumulative usage anomaly rule",
+		Use:         "create",
+		Short:       "Create a budget alert by configuring a cumulative usage anomaly rule",
 		Annotations: map[string]string{"mutating": "true"},
 		Example: `  # Create a budget alert with threshold
   revenium alerts budget create --name "Monthly Budget" --threshold 5000

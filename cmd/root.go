@@ -105,7 +105,19 @@ Output Formats:
   json              Machine-readable JSON, suitable for scripting and piping to jq
 
   Resolution order: --json flag > --output flag > REVENIUM_OUTPUT_FORMAT env > table
-  Use --fields to limit columns/fields in either mode.
+  Use --fields to limit output to the named columns or response keys. Under
+  --json a name selects a top-level key; in a table it selects a column by its
+  header, and in a key/value table the row for a top-level key. A header that
+  is not a key (such as Engineer) selects only in a table, and a key the table
+  does not show, or shows under other names, selects only under --json. A
+  name that matches nothing is reported on stderr. If no name matches
+  anything, a read command prints nothing and exits 4; a command that has
+  already made its change prints its full output, reports the names on stderr
+  and exits 0. Output that is only a sentence, or an empty list, is not
+  judged. A sentence that stands in for an empty section of a longer output,
+  and the no-sub-teams sentence of guardrails org-unit-group-preview, are
+  judged against the columns of the table they replace. --dry-run previews
+  are printed whole.
   Use --quiet to suppress non-error output (useful in scripts).
 
   On a terminal, output is shown through a pager: REVENIUM_PAGER, then PAGER,
@@ -116,11 +128,11 @@ Exit Codes:
   0   Success
   1   General / unknown error
   2   Authentication error (invalid or missing API key)
-  3   Resource not found
-  4   Validation error (bad request)
+  3   Resource not found, or a lookup (models lookup, metrics completions get) that matched nothing
+  4   Validation error (bad request, a --fields list that matched nothing in a read command's output, or a lookup that matched several records; they are listed on stderr)
   5   Network / connection failure
 
-  In JSON mode, errors are written to stderr as structured JSON including the exit code.
+  In JSON mode, errors are written to stderr as structured JSON including the exit code; warnings and notes stay plain text.
 
 Programmatic Discovery:
   Use "revenium schema" to dump the full CLI command tree as machine-readable JSON.
@@ -194,6 +206,8 @@ Programmatic Discovery:
 		APIClient = api.NewClient(cfg.APIURL, cfg.APIKey, cfg.TeamID, cfg.TenantID, cfg.OwnerID, verbose)
 		APIClient.AnalyticsBaseURL = cfg.AnalyticsAPIURL
 		APIClient.Quiet = quiet
+		// A change sent by this invocation means --fields can no longer fail it.
+		APIClient.OnChange = Output.MarkChanged
 		return nil
 	},
 }
@@ -228,7 +242,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "Enable verbose output")
 	rootCmd.PersistentFlags().BoolVar(&jsonMode, "json", false, "Output as JSON")
 	rootCmd.PersistentFlags().StringVar(&outputFormat, "output", "", "Output format: json, table (default table)")
-	rootCmd.PersistentFlags().StringVar(&fieldsFlag, "fields", "", "Comma-separated list of fields to include in output")
+	rootCmd.PersistentFlags().StringVar(&fieldsFlag, "fields", "", "Comma-separated column headers or response keys to include, matched ignoring case, spaces and punctuation; top-level keys only (nested paths such as organization.label are not supported)")
 	rootCmd.PersistentFlags().BoolVarP(&quiet, "quiet", "q", false, "Suppress non-error output")
 	rootCmd.PersistentFlags().BoolVar(&noPager, "no-pager", false, "Print output directly instead of through a pager")
 	rootCmd.PersistentFlags().BoolVarP(&yesMode, "yes", "y", false, "Skip confirmation prompts")
@@ -294,7 +308,14 @@ func enablePager(root *cobra.Command) {
 }
 
 // Execute runs the root command and then waits for the pager, if one started.
+//
+// When the command and the pager both succeed, it returns the --fields
+// verdict for the whole invocation, taken after the pager has exited so any
+// warning lines are readable.
 func Execute() error {
+	// A formatter left by an earlier in-process run must never contribute a
+	// verdict to this one.
+	Output = nil
 	err := rootCmd.Execute()
 	if Output == nil {
 		return err
@@ -303,7 +324,10 @@ func Execute() error {
 	if err != nil {
 		return err
 	}
-	return closeErr
+	if closeErr != nil {
+		return closeErr
+	}
+	return Output.CheckFields()
 }
 
 // Root returns the root command. Used by the schema command to walk the

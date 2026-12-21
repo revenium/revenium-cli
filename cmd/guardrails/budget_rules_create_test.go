@@ -7,8 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -19,9 +21,9 @@ import (
 )
 
 // TestBudgetRulesCreate verifies that `revenium guardrails budget-rules create`
-// POSTs the 8 OAS-required fields to /v2/api/ai/cost-controls and OMITS the 2
-// optional fields (shadowMode, enabled) when their flags were not passed. This
-// is the canonical proof of the GRDR-03 contract (RESEARCH D-10).
+// POSTs the seven required fields plus the given --group-by to
+// /v2/api/ai/cost-controls and OMITS the optional fields (shadowMode, enabled)
+// when their flags were not passed.
 func TestBudgetRulesCreate(t *testing.T) {
 	var received map[string]interface{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -30,7 +32,8 @@ func TestBudgetRulesCreate(t *testing.T) {
 		bodyBytes, _ := io.ReadAll(r.Body)
 		require.NoError(t, json.Unmarshal(bodyBytes, &received))
 
-		// All 8 required keys present with the exact CLI-passed values.
+		// The seven required keys and the given groupBy, with the exact
+		// CLI-passed values.
 		assert.Equal(t, "Q3 OpenAI Budget", received["name"])
 		assert.Equal(t, "Caps monthly OpenAI spend", received["description"])
 		assert.Equal(t, "TOTAL_COST", received["metricType"])
@@ -81,8 +84,220 @@ func TestBudgetRulesCreate(t *testing.T) {
 	assert.Contains(t, buf.String(), "jR2kmLs")
 }
 
+// budgetRulesCreateBlockArgs is a blocking create with every required flag
+// and no --group-by.
+func budgetRulesCreateBlockArgs() []string {
+	return []string{
+		"--name", "Q3 OpenAI Budget",
+		"--description", "Caps monthly OpenAI spend",
+		"--metric-type", "TOTAL_COST",
+		"--window-type", "MONTHLY",
+		"--action", "BLOCK",
+		"--warn-threshold", "800",
+		"--hard-limit", "1000",
+	}
+}
+
+// budgetRulesCreateRecorder runs the create command against a stub that
+// decodes every POST body, and returns the bodies it received, the command's
+// output and its error.
+func budgetRulesCreateRecorder(t *testing.T, args []string) ([]map[string]interface{}, string, error) {
+	t.Helper()
+	var bodies []map[string]interface{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "POST", r.Method)
+		assert.Equal(t, "/v2/api/ai/cost-controls", r.URL.Path)
+		bodyBytes, _ := io.ReadAll(r.Body)
+		var received map[string]interface{}
+		require.NoError(t, json.Unmarshal(bodyBytes, &received))
+		bodies = append(bodies, received)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"jR2kmLs","name":"Q3 OpenAI Budget","enabled":true,"_links":{}}`)
+	}))
+	defer srv.Close()
+
+	var buf bytes.Buffer
+	cmd.APIClient = api.NewClient(srv.URL, "test-key", "", "", "", false)
+	cmd.Output = output.NewWithWriter(&buf, &buf, false, false)
+
+	c := newBudgetRulesCreateCmd()
+	c.SetOut(&buf)
+	c.SetErr(&buf)
+	c.SetArgs(args)
+	err := c.Execute()
+	return bodies, buf.String(), err
+}
+
+// TestBudgetRulesCreateBlockWithoutGroupBy proves a blocking rule with no
+// grouping can be created: --group-by is optional, and when it is not given
+// the POST body carries no groupBy key at all. The API refuses a grouping on a
+// blocking rule, so sending one unasked would make every blocking create fail.
+func TestBudgetRulesCreateBlockWithoutGroupBy(t *testing.T) {
+	bodies, out, err := budgetRulesCreateRecorder(t, budgetRulesCreateBlockArgs())
+	require.NoError(t, err)
+	require.Len(t, bodies, 1, "exactly one POST")
+	received := bodies[0]
+
+	keys := make([]string, 0, len(received))
+	for k := range received {
+		keys = append(keys, k)
+	}
+	assert.ElementsMatch(t,
+		[]string{"name", "description", "metricType", "windowType", "action", "warnThreshold", "hardLimit"},
+		keys, "body must hold exactly the seven always-sent keys")
+	assert.Equal(t, "BLOCK", received["action"])
+	_, ok := received["groupBy"]
+	assert.False(t, ok, "groupBy must not be sent when --group-by was not given")
+	assert.Contains(t, out, "jR2kmLs")
+}
+
+// TestBudgetRulesCreateGroupByReachesTheAPI proves a given --group-by is still
+// sent, also beside --action BLOCK: the CLI does not refuse that pairing on
+// its own, the server's answer decides. An explicit empty value counts as
+// given and reaches the API too.
+func TestBudgetRulesCreateGroupByReachesTheAPI(t *testing.T) {
+	t.Run("MODEL with BLOCK", func(t *testing.T) {
+		bodies, _, err := budgetRulesCreateRecorder(t, append(budgetRulesCreateBlockArgs(), "--group-by", "MODEL"))
+		require.NoError(t, err)
+		require.Len(t, bodies, 1, "exactly one POST")
+		assert.Equal(t, "MODEL", bodies[0]["groupBy"])
+		assert.Equal(t, "BLOCK", bodies[0]["action"])
+	})
+	t.Run("explicit empty value", func(t *testing.T) {
+		bodies, _, err := budgetRulesCreateRecorder(t, append(budgetRulesCreateBlockArgs(), "--group-by", ""))
+		require.NoError(t, err)
+		require.Len(t, bodies, 1, "exactly one POST")
+		v, ok := bodies[0]["groupBy"]
+		require.True(t, ok, "an explicit --group-by \"\" must reach the API")
+		assert.Equal(t, "", v)
+	})
+}
+
+// TestBudgetRulesCreateGroupByOptional proves the group-by flag carries no
+// required annotation, the one that both `--help` and `revenium schema` read
+// to mark a flag required, and that its usage text does not call it required.
+// The seven required flags keep the annotation.
+func TestBudgetRulesCreateGroupByOptional(t *testing.T) {
+	c := newBudgetRulesCreateCmd()
+
+	groupBy := c.Flags().Lookup("group-by")
+	require.NotNil(t, groupBy)
+	_, annotated := groupBy.Annotations[cobra.BashCompOneRequiredFlag]
+	assert.False(t, annotated, "group-by must not carry the required annotation")
+	assert.NotContains(t, strings.ToLower(groupBy.Usage), "required")
+
+	for _, name := range []string{"name", "description", "metric-type", "window-type", "action", "warn-threshold", "hard-limit"} {
+		f := c.Flags().Lookup(name)
+		require.NotNil(t, f, name)
+		assert.Equal(t, []string{"true"}, f.Annotations[cobra.BashCompOneRequiredFlag],
+			"%s must stay a required flag", name)
+	}
+}
+
+// budgetRulesGroupedBlockingCreates returns every create command in a help
+// text that pairs --group-by with a blocking action. It first joins each
+// backslash-plus-newline continuation, so a multi-line example reads as one
+// command. A create line with --group-by is blocking unless it names
+// --action WARN_ONLY and does not also name --action BLOCK: with no --action
+// at all the rule takes the BLOCK default.
+func budgetRulesGroupedBlockingCreates(text string) []string {
+	joined := strings.ReplaceAll(text, "\\\n", " ")
+	var found []string
+	for _, line := range strings.Split(joined, "\n") {
+		if !strings.Contains(line, "budget-rules create") || !strings.Contains(line, "--group-by") {
+			continue
+		}
+		if strings.Contains(line, "--action WARN_ONLY") && !strings.Contains(line, "--action BLOCK") {
+			continue
+		}
+		found = append(found, strings.TrimSpace(line))
+	}
+	return found
+}
+
+// TestBudgetRulesExamplesNeverGroupABlock fails the moment a create example,
+// the parent budget-rules example or the org-unit preview's help pairs
+// --group-by with a blocking create: --action BLOCK, or no --action at all,
+// since BLOCK is the default. The API refuses a grouping on a blocking rule.
+// It also requires the preview help to name the non-blocking grouped create,
+// so a reader can make the rule the preview counts.
+func TestBudgetRulesExamplesNeverGroupABlock(t *testing.T) {
+	createExample := newBudgetRulesCreateCmd().Example
+	previewLong := newOrgUnitGroupPreviewCmd().Long
+	assert.NotContains(t, createExample, "--group-by")
+	assert.NotContains(t, budgetRulesCmd.Example, "--group-by")
+	assert.Contains(t, previewLong, "budget-rules create --action WARN_ONLY --group-by ORG_UNIT")
+
+	for name, text := range map[string]string{
+		"create Example":        createExample,
+		"budget-rules Example":  budgetRulesCmd.Example,
+		"org-unit preview Long": previewLong,
+	} {
+		assert.Empty(t, budgetRulesGroupedBlockingCreates(text),
+			"%s pairs --group-by with a blocking create", name)
+	}
+
+	// Control: the create examples are still the four blocking rules.
+	assert.Equal(t, 4, strings.Count(createExample, "--action BLOCK"))
+}
+
+// TestBudgetRulesGroupedBlockingCreates proves the grouped-blocking-create
+// check is not vacuous: it reports every shape of a create that pairs
+// --group-by with a blocking action, and accepts the WARN_ONLY guidance and a
+// blocking create with no grouping.
+func TestBudgetRulesGroupedBlockingCreates(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want int
+	}{
+		{
+			name: "BLOCK with --group-by on one line",
+			text: "revenium guardrails budget-rules create --action BLOCK --group-by MODEL",
+			want: 1,
+		},
+		{
+			name: "--group-by with no --action takes the BLOCK default",
+			text: "revenium guardrails budget-rules create --name X --group-by MODEL",
+			want: 1,
+		},
+		{
+			name: "backslash-continued BLOCK example",
+			text: "  revenium guardrails budget-rules create \\\n    --action BLOCK \\\n    --group-by MODEL",
+			want: 1,
+		},
+		{
+			name: "WARN_ONLY and BLOCK both named",
+			text: "revenium guardrails budget-rules create --action WARN_ONLY --action BLOCK --group-by MODEL",
+			want: 1,
+		},
+		{
+			name: "WARN_ONLY guidance in prose",
+			text: "write it with 'revenium guardrails budget-rules create --action WARN_ONLY --group-by ORG_UNIT ...'",
+			want: 0,
+		},
+		{
+			name: "BLOCK with no grouping",
+			text: "revenium guardrails budget-rules create --action BLOCK --hard-limit 10",
+			want: 0,
+		},
+		{
+			name: "one WARN_ONLY-grouped and one BLOCK-grouped command",
+			text: "revenium guardrails budget-rules create --action WARN_ONLY --group-by ORG_UNIT\n" +
+				"revenium guardrails budget-rules create --action BLOCK --group-by MODEL",
+			want: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := budgetRulesGroupedBlockingCreates(tc.text)
+			assert.Len(t, got, tc.want, "reported: %q", got)
+		})
+	}
+}
+
 // TestBudgetRulesCreateMissingRequired is the LOAD-BEARING GRDR-03 assertion:
-// omitting any one of the 8 required flags must error at the Cobra
+// omitting any one of the seven required flags must error at the Cobra
 // MarkFlagRequired layer BEFORE any HTTP round-trip. This prevents
 // under-specified creates from producing server-side 400 spam (T-14-03-05).
 //
@@ -97,7 +312,7 @@ func TestBudgetRulesCreateMissingRequired(t *testing.T) {
 	c := newBudgetRulesCreateCmd()
 	c.SetOut(&buf)
 	c.SetErr(&buf)
-	// Deliberately omit --hard-limit (one of the 8 required flags).
+	// Deliberately omit --hard-limit (one of the seven required flags).
 	c.SetArgs([]string{
 		"--name", "X",
 		"--description", "Y",
@@ -128,7 +343,7 @@ func TestBudgetRulesCreateDryRun(t *testing.T) {
 	var buf bytes.Buffer
 	out := output.NewWithWriter(&buf, &buf, false, false)
 
-	// The exact body budget_rules_create.go's RunE constructs when all 8
+	// The exact body budget_rules_create.go's RunE constructs when all seven
 	// required flags are supplied and no optional flags are passed.
 	body := map[string]interface{}{
 		"name":          "Q3 OpenAI Budget",
@@ -136,7 +351,6 @@ func TestBudgetRulesCreateDryRun(t *testing.T) {
 		"metricType":    "TOTAL_COST",
 		"windowType":    "MONTHLY",
 		"action":        "BLOCK",
-		"groupBy":       "MODEL",
 		"warnThreshold": 800.0,
 		"hardLimit":     1000.0,
 	}

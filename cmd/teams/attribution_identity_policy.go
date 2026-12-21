@@ -48,6 +48,7 @@ func initAttributionIdentityPolicy() {
 var attributionIdentityPolicyTableDef = output.TableDef{
 	Headers:      []string{"Setting", "Value"},
 	StatusColumn: -1,
+	KeyValue:     true,
 }
 
 // renderAttributionIdentityPolicy renders the attribution identity policy as a
@@ -58,9 +59,10 @@ var attributionIdentityPolicyTableDef = output.TableDef{
 //   - rows are sorted by key, because Go map iteration order is non-deterministic
 //     and without the sort the rendered row order is random per run.
 //   - the third argument to Render is the untouched server payload: that is what
-//     --json emits, which is what keeps the table lossless. Routing through
-//     cmd.Output.Render (rather than RenderTable directly) is also what makes
-//     --fields actually narrow the columns (D-31-33 / T-30-11).
+//     --json emits, which is what keeps the table lossless. --fields is applied
+//     inside the formatter, so a header name (Setting, Value) selects a column
+//     and a response key (policy) selects its row, in table output and under
+//     --json alike.
 //
 // The fourth detail is what this renderer deliberately does NOT do, and it is
 // the reason this whole read path is gated against a hardcoded policy literal

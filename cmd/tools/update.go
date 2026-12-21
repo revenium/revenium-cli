@@ -14,10 +14,10 @@ func newUpdateCmd() *cobra.Command {
 	var enabled bool
 
 	c := &cobra.Command{
-		Use:   "update <id>",
+		Use:         "update <id>",
 		Short:       "Update a tool",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
 		Example: `  # Update a tool name
   revenium tools update tool-1 --name "Updated Tool"
 

@@ -9,11 +9,14 @@ import (
 
 // newBudgetRulesCreateCmd builds `revenium guardrails budget-rules create ...`.
 //
-// Per GRDR-03 / RESEARCH D-10 (verified against CostControlResource_Write.required),
-// 8 fields are required: name, description, metricType, windowType, action, groupBy,
-// warnThreshold, hardLimit. All 8 are enforced at the Cobra layer via
-// MarkFlagRequired so under-specified invocations fail BEFORE any HTTP round-trip
-// (T-14-03-05 mitigation).
+// Seven flags are required: name, description, metric-type, window-type, action,
+// warn-threshold and hard-limit. Cobra enforces them via MarkFlagRequired, so an
+// under-specified invocation fails BEFORE any HTTP round-trip.
+//
+// --group-by is optional and groupBy is sent only when the flag is given: the
+// API's write schema lists groupBy as optional, and the API refuses a grouping
+// on a blocking rule. The CLI does not refuse BLOCK plus a grouping itself; when
+// both are given they are sent, and the server's answer decides.
 //
 // Optional fields shadowMode and enabled are gated by c.Flags().Changed(...) so
 // they only appear in the request body when the user explicitly passed them
@@ -48,14 +51,13 @@ func newBudgetRulesCreateCmd() *cobra.Command {
 		Short:       "Create a budget rule",
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{"mutating": "true"}, // CF-12-16
-		Example: `  # Cap monthly OpenAI spend per model with a soft warn at 800 and hard block at 1000
+		Example: `  # Block monthly OpenAI spend: a soft warning at 800 and a hard block at 1000
   revenium guardrails budget-rules create \
     --name "Q3 OpenAI Budget" \
     --description "Caps monthly OpenAI spend" \
     --metric-type TOTAL_COST \
     --window-type MONTHLY \
     --action BLOCK \
-    --group-by MODEL \
     --warn-threshold 800 \
     --hard-limit 1000
 
@@ -66,7 +68,6 @@ func newBudgetRulesCreateCmd() *cobra.Command {
     --metric-type TOTAL_COST \
     --window-type MONTHLY \
     --action BLOCK \
-    --group-by MODEL \
     --warn-threshold 800 \
     --hard-limit 1000 \
     --filter MODEL:IS:gpt-4 \
@@ -79,7 +80,6 @@ func newBudgetRulesCreateCmd() *cobra.Command {
     --metric-type TOTAL_COST \
     --window-type MONTHLY \
     --action BLOCK \
-    --group-by MODEL \
     --warn-threshold 800 \
     --hard-limit 1000 \
     --filter MODEL:CONTAINS:gpt
@@ -91,7 +91,6 @@ func newBudgetRulesCreateCmd() *cobra.Command {
     --metric-type TOTAL_COST \
     --window-type MONTHLY \
     --action BLOCK \
-    --group-by MODEL \
     --warn-threshold 800 \
     --hard-limit 1000 \
     --shadow-mode \
@@ -106,20 +105,27 @@ func newBudgetRulesCreateCmd() *cobra.Command {
 				return err
 			}
 
-			// 8 OAS-required fields go in unconditionally — MarkFlagRequired below
+			// Seven fields go in unconditionally — MarkFlagRequired below
 			// ensures these variables are populated before RunE fires.
+			// groupBy is optional on the API's write schema and is sent only
+			// when --group-by is given, because the API refuses a grouping on
+			// a blocking rule.
 			body := map[string]interface{}{
 				"name":          name,
 				"description":   description,
 				"metricType":    metricType,
 				"windowType":    windowType,
 				"action":        action,
-				"groupBy":       groupBy,
 				"warnThreshold": warnThreshold,
 				"hardLimit":     hardLimit,
 			}
 			// Optional fields gated by Flags().Changed so unset flags never
 			// leak default values into the request body (RESEARCH D-10 + PLAN A3).
+			// Gate on Changed, not on a non-empty value: an explicit
+			// --group-by "" still reaches the server.
+			if c.Flags().Changed("group-by") {
+				body["groupBy"] = groupBy
+			}
 			if c.Flags().Changed("shadow-mode") {
 				body["shadowMode"] = shadowMode
 			}
@@ -150,8 +156,8 @@ func newBudgetRulesCreateCmd() *cobra.Command {
 	c.Flags().StringVar(&description, "description", "", "Human-readable description (pass \"\" for none)")
 	c.Flags().StringVar(&metricType, "metric-type", "", "One of TOTAL_COST, TOKEN_COUNT, INPUT_TOKEN_COUNT, OUTPUT_TOKEN_COUNT, CACHED_TOKEN_COUNT, ERROR_COUNT, IMAGE_COUNT, VIDEO_COUNT, AUDIO_COUNT, CHARACTER_COUNT, CREDITS_CONSUMED")
 	c.Flags().StringVar(&windowType, "window-type", "", "One of DAILY, WEEKLY, MONTHLY, QUARTERLY")
-	c.Flags().StringVar(&action, "action", "BLOCK", "Enforcement action (currently only BLOCK)")
-	c.Flags().StringVar(&groupBy, "group-by", "", "One of ORGANIZATION, CREDENTIAL, PRODUCT, MODEL, PROVIDER, AGENT, SUBSCRIBER, TASK_TYPE")
+	c.Flags().StringVar(&action, "action", "BLOCK", "Enforcement action: BLOCK or WARN_ONLY, the values the API accepts on create")
+	c.Flags().StringVar(&groupBy, "group-by", "", "Optional dimension to partition the budget by: one of ORGANIZATION, CREDENTIAL, PRODUCT, MODEL, PROVIDER, AGENT, SUBSCRIBER, TASK_TYPE, WORKSPACE, API_KEY, MODEL_MAKER, DEPARTMENT. Sent only when given. Leave it out of a blocking rule: the API has refused a grouping on a BLOCK rule.")
 	c.Flags().Float64Var(&warnThreshold, "warn-threshold", 0, "Soft threshold that triggers a warning without blocking")
 	c.Flags().Float64Var(&hardLimit, "hard-limit", 0, "Hard enforcement threshold")
 	c.Flags().BoolVar(&shadowMode, "shadow-mode", false, "Evaluate without blocking (validation mode)")
@@ -167,7 +173,6 @@ func newBudgetRulesCreateCmd() *cobra.Command {
 	_ = c.MarkFlagRequired("metric-type")
 	_ = c.MarkFlagRequired("window-type")
 	_ = c.MarkFlagRequired("action")
-	_ = c.MarkFlagRequired("group-by")
 	_ = c.MarkFlagRequired("warn-threshold")
 	_ = c.MarkFlagRequired("hard-limit")
 

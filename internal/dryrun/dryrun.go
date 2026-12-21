@@ -10,8 +10,11 @@ import (
 // Render outputs a dry-run summary without executing the API call.
 // In JSON mode it emits a structured object; in table mode a human-readable summary.
 func Render(f *output.Formatter, action, resource, path string, body interface{}) error {
+	// The preview is the CLI's own description of the request, printed whole;
+	// the note tells the user the real run will apply --fields.
+	f.MarkPreview()
 	if f.IsJSON() {
-		return f.RenderJSON(map[string]interface{}{
+		return f.RenderJSONUnfiltered(map[string]interface{}{
 			"dry_run":  true,
 			"action":   action,
 			"resource": resource,

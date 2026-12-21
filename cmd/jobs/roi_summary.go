@@ -35,6 +35,7 @@ func init() {
 var roiSummaryScalarsTableDef = output.TableDef{
 	Headers:      []string{"Metric", "Value"},
 	StatusColumn: -1,
+	KeyValue:     true,
 }
 
 // roiSummaryByJobTypeTableDef is the 8-column per-job-type layout.
@@ -289,9 +290,9 @@ func newROISummaryCmd() *cobra.Command {
 // economics_render.go:55-98. Calling Render once per section would emit two
 // separate JSON documents in JSON mode, and passing a nil payload on one of
 // them would emit a JSON null — which is why the branch is at the top and
-// nothing below it may consult output mode a second time. Routing the JSON arm
-// through Render rather than the JSON-only renderer keeps --fields filtering
-// working exactly as it does everywhere else in the repo.
+// nothing below it may consult output mode a second time. Both renderers apply
+// --fields, and each section heading prints only when the selection leaves
+// that section something to draw.
 //
 // The resource is never mutated before being handed to Render, so `--json` is
 // the server's document verbatim.
@@ -311,16 +312,26 @@ func renderROISummary(resource map[string]interface{}) error {
 	// the Formatter's writer, which is io.Discard in quiet mode.
 	w := cmd.Output.Writer()
 
-	fmt.Fprintln(w, "Summary")
-	if err := cmd.Output.RenderTable(roiSummaryScalarsTableDef, roiSummaryScalarRows(resource)); err != nil {
-		return err
+	// The Summary rows other than Period come from the nested summary object,
+	// so they are not top-level keys and do not select on their own: a table
+	// never accepts a row name --json would refuse for this document.
+	summaryRows := roiSummaryScalarRows(resource)
+	summaryDef := roiSummaryScalarsTableDef.WithKeysOf(resource)
+	if cmd.Output.SelectsAny(summaryDef, summaryRows) {
+		fmt.Fprintln(w, "Summary")
+		if err := cmd.Output.RenderTable(summaryDef, summaryRows); err != nil {
+			return err
+		}
 	}
 
-	fmt.Fprintln(w, "By Job Type")
 	byJobType := objectsAt(resource, "byJobType")
 	if len(byJobType) == 0 {
-		// Table-path-only empty state (renderMetricsSection,
-		// economics_render.go:154-160). The arm above has already returned the
+		if !cmd.Output.SelectsAny(roiSummaryByJobTypeTableDef, nil) {
+			return nil
+		}
+		fmt.Fprintln(w, "By Job Type")
+		// Table-path-only empty state (metricsSectionRows in
+		// economics_render.go). The arm above has already returned the
 		// complete server document, which carries its own typed empty array.
 		_, err := fmt.Fprintln(w, "No job types are reported for this period.")
 		return err
@@ -346,7 +357,12 @@ func renderROISummary(resource map[string]interface{}) error {
 	sort.SliceStable(byJobType, func(i, j int) bool {
 		return str(byJobType[i], "jobType") < str(byJobType[j], "jobType")
 	})
-	return cmd.Output.RenderTable(roiSummaryByJobTypeTableDef, roiSummaryByJobTypeRows(byJobType))
+	rows := roiSummaryByJobTypeRows(byJobType)
+	if !cmd.Output.SelectsAny(roiSummaryByJobTypeTableDef, rows) {
+		return nil
+	}
+	fmt.Fprintln(w, "By Job Type")
+	return cmd.Output.RenderTable(roiSummaryByJobTypeTableDef, rows)
 }
 
 // roiSummaryScalarRows builds the Summary section.

@@ -18,7 +18,7 @@ type Formatter struct {
 	jsonMode  bool
 	quiet     bool
 	isTTY     bool
-	fields    []string // field filter for --fields flag
+	sel       *fieldSelection // normalised --fields selection; nil applies none
 	pager     *pagedWriter
 }
 
@@ -82,7 +82,9 @@ func (f *Formatter) Writer() io.Writer {
 	return f.writer
 }
 
-// SetFields sets the field filter list for --fields output filtering.
+// SetFields sets the --fields list. It builds the normalised selection every
+// RenderJSON and RenderTable call filters through. A list with no non-empty
+// name applies no selection.
 func (f *Formatter) SetFields(fields []string) {
-	f.fields = fields
+	f.sel = newFieldSelection(fields)
 }

@@ -38,15 +38,18 @@ func newCoverageCmd() *cobra.Command {
 				return err
 			}
 
-			if !cmd.Output.IsJSON() {
-				fmt.Fprintln(c.OutOrStdout(), "(use --json for full detail)")
-			}
-
 			rows := [][]string{{
 				formatCount(floatVal(resp, "totalWorkspaces")),
 				formatCount(floatVal(resp, "coveredWorkspaces")),
 				fmt.Sprintf("%.2f", floatVal(resp, "coverageRatio")),
 			}}
+
+			// The hint qualifies the table, so it prints only when the
+			// --fields selection keeps the table. It goes to the formatter's
+			// writer, which drops it under --quiet together with the table.
+			if !cmd.Output.IsJSON() && cmd.Output.SelectsAny(coverageTableDef, rows) {
+				fmt.Fprintln(cmd.Output.Writer(), "(use --json for full detail)")
+			}
 			return cmd.Output.Render(coverageTableDef, rows, resp)
 		},
 	}

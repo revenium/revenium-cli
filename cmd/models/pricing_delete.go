@@ -12,10 +12,10 @@ import (
 
 func newPricingDeleteCmd() *cobra.Command {
 	c := &cobra.Command{
-		Use:   "delete <model-id> <dimension-id>",
+		Use:         "delete <model-id> <dimension-id>",
 		Short:       "Delete a pricing dimension",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(2), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(2), cmd.ValidResourceID),
 		Example: `  # Delete a pricing dimension (with confirmation)
   revenium models pricing delete model-123 dim-456
 

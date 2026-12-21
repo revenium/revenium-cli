@@ -239,3 +239,56 @@ func TestRegistrationROIStaysALeaf(t *testing.T) {
 		"jobs roi must stay a leaf — Phase 29 registered roi-summary as a flat sibling for exactly this reason (D-29-01)")
 	assert.Empty(t, roi.Commands())
 }
+
+// TestRegistrationGuardrailSet pins `jobs types guardrail set` (JOBS-21) at its
+// exact command path. guardrail.go declares no initializer, so the wiring in
+// types.go is the only thing that puts it there.
+func TestRegistrationGuardrailSet(t *testing.T) {
+	resolved, leftover, err := Cmd.Find([]string{"types", "guardrail", "set"})
+	require.NoError(t, err)
+	require.NotNil(t, resolved)
+	assert.Empty(t, leftover)
+	assert.Equal(t, "jobs types guardrail set", resolved.CommandPath())
+	assert.Equal(t, "true", resolved.Annotations["mutating"],
+		"cmd/schema.go publishes this annotation to automation")
+
+	require.NotNil(t, resolved.Args)
+	assert.Error(t, resolved.Args(resolved, []string{}), "a job type is required")
+	assert.Error(t, resolved.Args(resolved, []string{""}), "an empty job type must be rejected")
+	assert.NoError(t, resolved.Args(resolved, []string{"claim-review"}))
+}
+
+// TestRegistrationGuardrailGet pins `jobs types guardrail get` (JOBS-21 SC2).
+// It is a read, so it must not carry the mutating annotation cmd/schema.go
+// publishes: automation would otherwise treat a lookup as a write.
+func TestRegistrationGuardrailGet(t *testing.T) {
+	resolved, leftover, err := Cmd.Find([]string{"types", "guardrail", "get"})
+	require.NoError(t, err)
+	require.NotNil(t, resolved)
+	assert.Empty(t, leftover)
+	assert.Equal(t, "jobs types guardrail get", resolved.CommandPath())
+	_, mutating := resolved.Annotations["mutating"]
+	assert.False(t, mutating, "a read command carries no mutating annotation")
+
+	require.NotNil(t, resolved.Args)
+	assert.Error(t, resolved.Args(resolved, []string{}), "a job type is required")
+	assert.Error(t, resolved.Args(resolved, []string{""}), "an empty job type must be rejected")
+	assert.NoError(t, resolved.Args(resolved, []string{"claim-review"}))
+}
+
+// TestRegistrationGuardrailDelete pins `jobs types guardrail delete` (JOBS-21,
+// D-33-02) at its exact command path, as a mutating command.
+func TestRegistrationGuardrailDelete(t *testing.T) {
+	resolved, leftover, err := Cmd.Find([]string{"types", "guardrail", "delete"})
+	require.NoError(t, err)
+	require.NotNil(t, resolved)
+	assert.Empty(t, leftover)
+	assert.Equal(t, "jobs types guardrail delete", resolved.CommandPath())
+	assert.Equal(t, "true", resolved.Annotations["mutating"],
+		"cmd/schema.go publishes this annotation to automation")
+
+	require.NotNil(t, resolved.Args)
+	assert.Error(t, resolved.Args(resolved, []string{}), "a job type is required")
+	assert.Error(t, resolved.Args(resolved, []string{""}), "an empty job type must be rejected")
+	assert.NoError(t, resolved.Args(resolved, []string{"claim-review"}))
+}

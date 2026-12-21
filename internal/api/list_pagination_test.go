@@ -151,3 +151,114 @@ func TestDoListPlainArrayResponseStillWorks(t *testing.T) {
 	assert.Len(t, got, 2)
 	assert.Equal(t, 1, calls, "a plain array response must not trigger pagination")
 }
+
+// staticServer serves body for every request and counts the requests.
+func staticServer(t *testing.T, body string, calls *int) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*calls++
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, body)
+	}))
+}
+
+// TestDoListUnrecognisedEnvelopeNamesKeys: a Spring Data page body is not an
+// envelope DoList understands, so a single-page list fails naming its keys and
+// leaves the result untouched instead of reporting an empty list (DIAG-02).
+func TestDoListUnrecognisedEnvelopeNamesKeys(t *testing.T) {
+	var calls int
+	srv := staticServer(t, `{"content":[],"totalElements":0}`, &calls)
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "test-key", "", "", "", false)
+
+	var got []map[string]interface{}
+	err := c.DoList(context.Background(), "/v2/api/things",
+		ListOptions{Page: -1, PageSize: -1, FetchAll: false}, &got)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unrecognised list response from /v2/api/things")
+	assert.Contains(t, err.Error(), "response keys: content, totalElements")
+	assert.Nil(t, got)
+	assert.Equal(t, 1, calls)
+}
+
+// TestDoListFetchAllFailsOnUnrecognisedLaterPage: when a later page comes back
+// in a shape DoList cannot read, the whole call fails. Returning page 0's
+// records alone would be a partial result presented as complete.
+func TestDoListFetchAllFailsOnUnrecognisedLaterPage(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("page") == "0" {
+			fmt.Fprint(w, `{"_embedded":{"thingResourceList":[{"id":"a"}]},"page":{"size":1,"totalElements":2,"totalPages":2,"number":0}}`)
+			return
+		}
+		fmt.Fprint(w, `{"content":[{"id":"x"}]}`)
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "test-key", "", "", "", false)
+
+	var got []map[string]interface{}
+	err := c.DoList(context.Background(), "/v2/api/things",
+		ListOptions{Page: -1, PageSize: -1, FetchAll: true}, &got)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "response keys: content")
+	assert.Nil(t, got, "a failed fetch-all must not hand back the pages it read before the failure")
+	assert.Equal(t, 2, calls)
+}
+
+// TestDoListEmptyHALPageIsEmpty: Spring HATEOAS omits "_embedded" on an empty
+// page. That is a real empty result, and fetch-all must stop after it.
+func TestDoListEmptyHALPageIsEmpty(t *testing.T) {
+	var calls int
+	srv := staticServer(t, `{"page":{"size":20,"totalElements":0,"totalPages":0,"number":0}}`, &calls)
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "test-key", "", "", "", false)
+
+	var got []map[string]interface{}
+	require.NoError(t, c.DoList(context.Background(), "/v2/api/things",
+		ListOptions{Page: -1, PageSize: -1, FetchAll: true}, &got))
+
+	assert.Empty(t, got)
+	assert.Equal(t, 1, calls)
+}
+
+// TestDoListPastLastPageIsEmpty: an explicit --page beyond the last page gets
+// no "_embedded" while totalElements stays above zero. It is empty, not an error.
+func TestDoListPastLastPageIsEmpty(t *testing.T) {
+	var calls int
+	srv := staticServer(t, `{"page":{"size":20,"totalElements":3,"totalPages":1,"number":5}}`, &calls)
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "test-key", "", "", "", false)
+
+	var got []map[string]interface{}
+	require.NoError(t, c.DoList(context.Background(), "/v2/api/things",
+		ListOptions{Page: 5, PageSize: -1}, &got))
+
+	assert.Empty(t, got)
+	assert.Equal(t, 1, calls)
+}
+
+// TestDoListNullBodyIsUnrecognised: a literal null body used to decode as an
+// empty array. It is a response DoList cannot read, so it is an error.
+func TestDoListNullBodyIsUnrecognised(t *testing.T) {
+	var calls int
+	srv := staticServer(t, `null`, &calls)
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "test-key", "", "", "", false)
+
+	var got []map[string]interface{}
+	err := c.DoList(context.Background(), "/v2/api/things",
+		ListOptions{Page: -1, PageSize: -1}, &got)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "(none)")
+	assert.Nil(t, got)
+}

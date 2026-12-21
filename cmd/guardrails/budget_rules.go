@@ -22,7 +22,7 @@ var budgetRulesCmd = &cobra.Command{
   revenium guardrails budget-rules get <id>
 
   # Create a budget rule
-  revenium guardrails budget-rules create --name "Q3 OpenAI Budget" --metric-type TOTAL_COST --window-type MONTHLY --action BLOCK --group-by MODEL --warn-threshold 800 --hard-limit 1000 --description "Caps monthly OpenAI spend"
+  revenium guardrails budget-rules create --name "Q3 OpenAI Budget" --metric-type TOTAL_COST --window-type MONTHLY --action BLOCK --warn-threshold 800 --hard-limit 1000 --description "Caps monthly OpenAI spend"
 
   # Update a budget rule
   revenium guardrails budget-rules update <id> --name "New Name"
@@ -46,6 +46,21 @@ var tableDef = output.TableDef{
 	Headers:      []string{"ID", "Name", "Status", "Created"},
 	StatusColumn: 2,
 }
+
+// budgetRuleFiltersDef and budgetRuleChannelsDef are judged, never drawn. Each
+// block renderRule prints below the table is selected by the response key it
+// shows, so the same name selects it in a table as under --json, and the key
+// appears in the list of available names when nothing matches.
+var (
+	budgetRuleFiltersDef = output.TableDef{
+		Headers:      []string{"filters"},
+		StatusColumn: -1,
+	}
+	budgetRuleChannelsDef = output.TableDef{
+		Headers:      []string{"notificationChannelIds"},
+		StatusColumn: -1,
+	}
+)
 
 // str safely extracts a string value from a map, returning "" for missing or nil keys.
 //
@@ -117,50 +132,84 @@ func toRows(rules []map[string]interface{}) [][]string {
 // passthrough and we MUST NOT print the secondary blocks (they would
 // contaminate the JSON output stream).
 //
-// In table mode, the ID/Name/Status/Created table is rendered first, then
-// (only when present and non-empty) a "Filters:" block and a
-// "Notification channels:" block are appended. Absent or empty arrays stay
-// silent so rules with no scope or no channels keep their original
-// table output unchanged.
+// In table mode, the ID/Name/Status/Created table is rendered first, then a
+// "Filters:" block and a "Notification channels:" block. The blocks follow the
+// --fields selection by their response keys (filters, notificationChannelIds):
+// the table and each block are judged together, so a list naming only a block
+// prints that block alone, a list naming only table columns prints no block,
+// and a list naming none of them prints nothing. With no --fields everything
+// prints as before, and an empty block prints nothing. When a --fields list
+// narrows the output to a block whose key is present but empty or null, the
+// block prints its heading and "(none)", so a selected block is never silent.
+// After a create or update whose list matched nothing, the full output is
+// printed exactly as with no list. An absent key is still not offered as a
+// name, matching --json.
 func renderRule(rule map[string]interface{}) error {
-	if err := cmd.Output.Render(tableDef, toRows([]map[string]interface{}{rule}), rule); err != nil {
-		return err
+	rows := toRows([]map[string]interface{}{rule})
+	if cmd.Output.IsJSON() {
+		return cmd.Output.Render(tableDef, rows, rule)
 	}
 
-	// PLAN 260524-kvj must-have: surface filters + notificationChannelIds in
-	// non-JSON mode so users can SEE these fields. JSON mode skips this entire
-	// block — Output.Render already wrote the full rule map.
-	if cmd.Output.IsJSON() {
-		return nil
+	sections := []output.Section{{Def: tableDef, Rows: rows}}
+	filtersIdx, channelsIdx := -1, -1
+	if _, ok := rule["filters"]; ok {
+		filtersIdx = len(sections)
+		sections = append(sections, output.Section{Def: budgetRuleFiltersDef})
+	}
+	if _, ok := rule["notificationChannelIds"]; ok {
+		channelsIdx = len(sections)
+		sections = append(sections, output.Section{Def: budgetRuleChannelsDef})
+	}
+	drawn := cmd.Output.SelectSections(sections...)
+
+	if drawn[0] {
+		if err := cmd.Output.RenderTable(tableDef, rows); err != nil {
+			return err
+		}
 	}
 
 	w := cmd.Output.Writer()
 
-	// Filters block — silent when absent, empty, or malformed.
-	if filtersRaw, ok := rule["filters"].([]interface{}); ok && len(filtersRaw) > 0 {
-		fmt.Fprintln(w, "Filters:")
-		for _, item := range filtersRaw {
-			fmap, ok := item.(map[string]interface{})
-			if !ok {
-				// Defensive: skip malformed server responses rather than panic.
-				continue
+	// Filters block — a null or non-array value reads as empty. An empty block
+	// is silent unless a --fields list narrowed the output to it, which prints
+	// "(none)".
+	if filtersIdx >= 0 && drawn[filtersIdx] {
+		filtersRaw, _ := rule["filters"].([]interface{})
+		if len(filtersRaw) == 0 && cmd.Output.Narrowing() {
+			fmt.Fprintln(w, "Filters:")
+			fmt.Fprintln(w, "  (none)")
+		} else if len(filtersRaw) > 0 {
+			fmt.Fprintln(w, "Filters:")
+			for _, item := range filtersRaw {
+				fmap, ok := item.(map[string]interface{})
+				if !ok {
+					// Defensive: skip malformed server responses rather than panic.
+					continue
+				}
+				// Print as "  dimension operator value" so the three triple parts
+				// are individually visible to substring-style assertions and easy
+				// for humans to read.
+				fmt.Fprintf(w, "  %s %s %s\n",
+					str(fmap, "dimension"),
+					str(fmap, "operator"),
+					str(fmap, "value"),
+				)
 			}
-			// Print as "  dimension operator value" so the three triple parts
-			// are individually visible to substring-style assertions and easy
-			// for humans to read.
-			fmt.Fprintf(w, "  %s %s %s\n",
-				str(fmap, "dimension"),
-				str(fmap, "operator"),
-				str(fmap, "value"),
-			)
 		}
 	}
 
-	// Notification channels block — silent when absent or empty.
-	if chansRaw, ok := rule["notificationChannelIds"].([]interface{}); ok && len(chansRaw) > 0 {
-		fmt.Fprintln(w, "Notification channels:")
-		for _, item := range chansRaw {
-			fmt.Fprintf(w, "  %s\n", fmt.Sprint(item))
+	// Notification channels block — an empty block is silent unless a --fields
+	// list narrowed the output to it, which prints "(none)".
+	if channelsIdx >= 0 && drawn[channelsIdx] {
+		chansRaw, _ := rule["notificationChannelIds"].([]interface{})
+		if len(chansRaw) == 0 && cmd.Output.Narrowing() {
+			fmt.Fprintln(w, "Notification channels:")
+			fmt.Fprintln(w, "  (none)")
+		} else if len(chansRaw) > 0 {
+			fmt.Fprintln(w, "Notification channels:")
+			for _, item := range chansRaw {
+				fmt.Fprintf(w, "  %s\n", fmt.Sprint(item))
+			}
 		}
 	}
 

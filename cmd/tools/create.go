@@ -12,7 +12,7 @@ func newCreateCmd() *cobra.Command {
 	var enabled bool
 
 	c := &cobra.Command{
-		Use:   "create",
+		Use:         "create",
 		Short:       "Create a new tool",
 		Annotations: map[string]string{"mutating": "true"},
 		Example: `  # Create a tool with required fields

@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/revenium/revenium-cli/cmd"
+	"github.com/revenium/revenium-cli/internal/api"
 	apierrors "github.com/revenium/revenium-cli/internal/errors"
 	"github.com/revenium/revenium-cli/internal/output"
 	"github.com/revenium/revenium-cli/internal/validate"
@@ -59,8 +60,14 @@ func newOrgUnitGroupPreviewCmd() *cobra.Command {
 budget rule (groupBy ORG_UNIT) would independently cap, and which sub-teams they are.
 
 This command creates nothing. It is the confirmation figure you want BEFORE you
-write such a rule with 'revenium guardrails budget-rules create --group-by ORG_UNIT';
-the rule itself is a separate, explicitly mutating command.
+write such a rule. A grouped rule cannot be a blocking rule: the API has
+refused a grouping on a BLOCK rule, so create the grouped rule as a warning
+rule:
+
+  revenium guardrails budget-rules create --action WARN_ONLY --group-by ORG_UNIT ...
+
+with the create command's other required flags. The rule itself is a
+separate, explicitly mutating command.
 
 The endpoint requires both the org-unit-budgets-enabled and the
 org-unit-attribution-enabled feature flags to be enabled for the team. Without
@@ -103,7 +110,8 @@ them the platform answers HTTP 422 and no preview is produced.`,
 			}
 
 			var result map[string]interface{}
-			if err := cmd.APIClient.Do(c.Context(), "POST", orgUnitGroupPreviewPath, body, &result); err != nil {
+			// The preview computes what a rule would cap and creates nothing, so it is a read whose method happens to be POST.
+			if err := cmd.APIClient.Do(api.ReadOnly(c.Context()), "POST", orgUnitGroupPreviewPath, body, &result); err != nil {
 				// 422 is the documented "the two feature flags are not enabled
 				// for this team" answer. A bare "Request failed (HTTP 422)"
 				// sends an operator to support, so the flags are named here.
@@ -180,13 +188,11 @@ var orgUnitTargetsTableDef = output.TableDef{
 // it is the table path by construction. No section may consult output mode a
 // second time.
 //
-// THE HONEST CONSEQUENCE, RECORDED RATHER THAN CLAIMED AWAY: the section table
-// below the branch goes through the direct table renderer, which does not apply
-// the --fields filter. So --fields narrows nothing for this command. That is
-// the same gap three prior commands carry; its general repair is an already
-// open deferred item and is deliberately NOT attempted here. Any README or
-// help prose written for org-unit-group-preview must not claim --fields
-// narrows these sections.
+// The section table below the branch goes through RenderTable, which applies
+// --fields, and its Sub-teams heading prints only when the selection leaves
+// something to draw. Both sentences, the count and the no-sub-teams empty
+// state, qualify the Sub-teams table, so they print only when the selection
+// keeps it.
 func renderOrgUnitGroupPreview(result map[string]interface{}) error {
 	if cmd.Output.IsJSON() {
 		return cmd.Output.Render(orgUnitTargetsTableDef, nil, result)
@@ -214,7 +220,14 @@ func renderOrgUnitGroupPreview(result map[string]interface{}) error {
 	// disagree the enumerable one decides, because the answer this command
 	// exists to give is the one an operator acts on before writing a
 	// groupBy: ORG_UNIT rule that caps spend.
+	//
+	// The sentence stands in for the Sub-teams table, so the selection is
+	// judged against the headers that table would have drawn: a list that
+	// matches none of them prints nothing, as it already does under --json.
 	if len(targets) == 0 {
+		if !cmd.Output.SelectsAny(orgUnitTargetsTableDef, nil) {
+			return nil
+		}
 		fmt.Fprintln(w, "This org unit has no direct sub-teams, so a department-scoped budget rule would cap nothing.")
 		return nil
 	}
@@ -234,10 +247,14 @@ func renderOrgUnitGroupPreview(result map[string]interface{}) error {
 		count = strconv.Itoa(len(targets))
 	}
 
+	rows := orgUnitTargetRows(targets)
+	if !cmd.Output.SelectsAny(orgUnitTargetsTableDef, rows) {
+		return nil
+	}
 	fmt.Fprintf(w, "A department-scoped budget rule would independently cap %s sub-teams.\n", count)
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Sub-teams")
-	return cmd.Output.RenderTable(orgUnitTargetsTableDef, orgUnitTargetRows(targets))
+	return cmd.Output.RenderTable(orgUnitTargetsTableDef, rows)
 }
 
 // orgUnitTargetRows converts targets[] to ID | Label rows IN THE SERVER'S

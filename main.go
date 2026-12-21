@@ -4,6 +4,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/revenium/revenium-cli/cmd"
@@ -15,6 +16,7 @@ import (
 	"github.com/revenium/revenium-cli/cmd/guardrails"
 	"github.com/revenium/revenium-cli/cmd/invoices"
 	"github.com/revenium/revenium-cli/cmd/jobs"
+	"github.com/revenium/revenium-cli/cmd/logs"
 	"github.com/revenium/revenium-cli/cmd/meter"
 	meteringelements "github.com/revenium/revenium-cli/cmd/metering-elements"
 	"github.com/revenium/revenium-cli/cmd/metrics"
@@ -69,23 +71,39 @@ func init() {
 	cmd.RegisterCommand(squads.Cmd, "monitoring")
 	cmd.RegisterCommand(skills.Cmd, "monitoring")
 	cmd.RegisterCommand(sessions.Cmd, "monitoring")
+	cmd.RegisterCommand(logs.Cmd, "monitoring")
+}
+
+// reportError renders a command error exactly once to stderr, either as the
+// JSON error object (jsonMode) or as the styled text box, and returns the
+// semantic exit code main() should exit with.
+//
+// The JSON message is always err.Error(), the whole wrapped chain, never the
+// inner APIError's Message alone. A command that wraps an APIError with %w to
+// add guidance (the 422 feature-flag hint on guardrails org-unit-group-preview,
+// for one) keeps that guidance under --json, exactly as text mode always has
+// (DIAG-03). The wrapped APIError still supplies the status, and 0 means the
+// error did not come from an HTTP response. For a bare APIError, Error()
+// returns Message, so its JSON bytes are unchanged. The object keeps exactly
+// its three documented keys: error, status and exit_code.
+func reportError(err error, jsonMode bool, stderr io.Writer) int {
+	exitCode := apierrors.ExitCodeFor(err)
+	if jsonMode {
+		f := output.NewWithWriter(io.Discard, stderr, true, false)
+		status := 0
+		var apiErr *apierrors.APIError
+		if errors.As(err, &apiErr) {
+			status = apiErr.StatusCode
+		}
+		f.RenderJSONError(err.Error(), status, exitCode)
+	} else {
+		fmt.Fprintln(stderr, apierrors.RenderError(err.Error()))
+	}
+	return exitCode
 }
 
 func main() {
 	if err := cmd.Execute(); err != nil {
-		exitCode := apierrors.ExitCodeFor(err)
-		if cmd.JSONMode() {
-			// In JSON mode, errors go to stderr as JSON
-			f := output.New(true, false)
-			var apiErr *apierrors.APIError
-			if errors.As(err, &apiErr) {
-				f.RenderJSONError(apiErr.Message, apiErr.StatusCode, exitCode)
-			} else {
-				f.RenderJSONError(err.Error(), 0, exitCode)
-			}
-		} else {
-			fmt.Fprintln(os.Stderr, apierrors.RenderError(err.Error()))
-		}
-		os.Exit(exitCode)
+		os.Exit(reportError(err, cmd.JSONMode(), os.Stderr))
 	}
 }

@@ -12,10 +12,10 @@ import (
 
 func newDeleteCmd() *cobra.Command {
 	c := &cobra.Command{
-		Use:   "delete <id>",
-		Short: "Delete a provider credential",
+		Use:         "delete <id>",
+		Short:       "Delete a provider credential",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
 		Example: `  # Delete a credential (with confirmation)
   revenium credentials delete cred-123
 

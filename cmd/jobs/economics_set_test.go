@@ -469,6 +469,85 @@ func TestEconomicsSetYesProceeds(t *testing.T) {
 		"--yes means `I accept this`, not `do not tell me` — the loss is still recorded")
 }
 
+// TestEconomicsSetFieldsAfterChange proves the four sections drawn after the
+// PUT are judged together. A section that matches nothing is not drawn just
+// because it comes first, and when nothing matches at all after the change,
+// every section is drawn whole with a warning instead of withholding the
+// contract that was just written.
+func TestEconomicsSetFieldsAfterChange(t *testing.T) {
+	headings := []string{"Contract", "Metrics", "Dimensions", "Current Baseline"}
+	printed := func(out string) []string {
+		var got []string
+		for _, h := range headings {
+			if hasLine(out, h) {
+				got = append(got, h)
+			}
+		}
+		return got
+	}
+	// run PUTs the non-destructive document with fields selected. When
+	// wireChange is set the client reports the PUT to the formatter, as
+	// cmd/root.go does in production.
+	run := func(t *testing.T, wireChange bool, fields ...string) (string, string, error) {
+		t.Helper()
+		stub := &economicsSetStub{
+			getStatus: http.StatusOK,
+			getBody:   economicsResourceBody,
+			putStatus: http.StatusOK,
+			putBody:   economicsResourceBody,
+		}
+		out, errOut := setupEconomicsSet(t, stub)
+		cmd.Output.SetFields(fields)
+		if wireChange {
+			cmd.APIClient.OnChange = cmd.Output.MarkChanged
+		}
+		// The document drops nothing the current contract declares, so the
+		// PUT proceeds without --yes.
+		path := writeEconomicsFile(t, economicsRequestBody)
+		require.NoError(t, execEconomicsSet(out, errOut, nil,
+			"types", "economics", "set", "acme-review", "--file", path))
+		require.Equal(t, 1, stub.puts.count(), "the PUT must be sent")
+		verdict := cmd.Output.CheckFields()
+		return out.String(), errOut.String(), verdict
+	}
+
+	t.Run("a column two list sections carry draws only those sections", func(t *testing.T) {
+		out, _, verdict := run(t, true, "key")
+		require.NoError(t, verdict)
+		assert.Equal(t, []string{"Metrics", "Dimensions"}, printed(out))
+		tables := drawnFieldTables(out)
+		require.Len(t, tables, 2, "two tables must be drawn: %q", out)
+		assert.Equal(t, [][]string{{"Key"}, {"documents-reviewed"}}, tables[0])
+		assert.Equal(t, [][]string{{"Key"}, {"region"}}, tables[1])
+	})
+
+	t.Run("a name that matches nothing draws every section whole and warns", func(t *testing.T) {
+		out, errOut, verdict := run(t, true, "zzz")
+		require.NoError(t, verdict, "a change was made, so --fields may only warn")
+		assert.Equal(t, headings, printed(out))
+		tables := drawnFieldTables(out)
+		require.Len(t, tables, 4, "four tables must be drawn: %q", out)
+		assert.Equal(t, []string{"Setting", "Value"}, tables[0][0])
+		assert.Equal(t, []string{"Key", "Type", "Direction", "Aggregation", "Resolution"}, tables[1][0])
+		assert.Equal(t, []string{"Key", "Allowed Values"}, tables[2][0])
+		assert.Equal(t, []string{"Field", "Value"}, tables[3][0])
+		for i, tbl := range tables {
+			assert.Greater(t, len(tbl), 1, "table %d must carry its rows: %q", i, out)
+		}
+		assert.Contains(t, errOut, "The change was already made, so the full output is shown.")
+	})
+
+	t.Run("without the change report a name that matches nothing draws nothing and exits 4", func(t *testing.T) {
+		out, _, verdict := run(t, false, "zzz")
+		assert.Empty(t, printed(out), "out: %q", out)
+		assert.Empty(t, drawnFieldTables(out), "no table may be drawn: %q", out)
+		require.Error(t, verdict)
+		var ve *rerrors.ValidationError
+		require.True(t, stderrors.As(verdict, &ve), "got %T", verdict)
+		assert.Equal(t, rerrors.ExitValidation, rerrors.ExitCodeFor(verdict))
+	})
+}
+
 // TestEconomicsSetDryRun pins T-27-02: --dry-run previews and never writes.
 //
 // MUTATION (recorded in the SUMMARY): deleting the early return in the dry-run

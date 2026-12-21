@@ -18,10 +18,10 @@ func newUpdateCmd() *cobra.Command {
 	)
 
 	c := &cobra.Command{
-		Use:   "update <id>",
+		Use:         "update <id>",
 		Short:       "Update AI model pricing",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
 		Example: `  # Update input cost per token
   revenium models update mdl-123 --input-cost-per-token 0.003
 

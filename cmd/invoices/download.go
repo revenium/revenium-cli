@@ -76,6 +76,8 @@ func newDownloadCmd() *cobra.Command {
 			if err := os.WriteFile(dest, data, 0o600); err != nil {
 				return err
 			}
+			// The file is on disk, so --fields can no longer fail this invocation or withhold what it prints.
+			cmd.Output.MarkChanged()
 
 			if cmd.Output.IsJSON() {
 				return cmd.Output.RenderJSON(map[string]interface{}{

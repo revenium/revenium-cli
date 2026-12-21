@@ -9,12 +9,12 @@ import (
 
 func newCreateCmd() *cobra.Command {
 	var (
-		email            string
-		firstName        string
-		lastName         string
-		roles            []string
-		teamIDs          []string
-		phoneNumber      string
+		email             string
+		firstName         string
+		lastName          string
+		roles             []string
+		teamIDs           []string
+		phoneNumber       string
 		canViewPromptData bool
 	)
 

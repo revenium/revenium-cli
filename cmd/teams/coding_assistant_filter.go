@@ -34,6 +34,7 @@ func initCodingAssistantFilter() {
 var codingAssistantFilterTableDef = output.TableDef{
 	Headers:      []string{"Setting", "Value"},
 	StatusColumn: -1,
+	KeyValue:     true,
 }
 
 // renderCodingAssistantFilterSettings renders coding-assistant filter settings

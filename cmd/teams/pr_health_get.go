@@ -49,7 +49,10 @@ default and no client-side table of default values exists.`,
   revenium teams pr-health get team-123 --json
 
   # Show only the values
-  revenium teams pr-health get team-123 --fields Value`,
+  revenium teams pr-health get team-123 --fields Value
+
+  # Show only the aging threshold, as JSON
+  revenium teams pr-health get team-123 --json --fields agingDays`,
 		RunE: func(c *cobra.Command, args []string) error {
 			path := fmt.Sprintf("/v2/api/teams/%s/settings/pr-health", url.PathEscape(args[0]))
 
@@ -72,7 +75,13 @@ default and no client-side table of default values exists.`,
 			// survived would qualify something that is not there (code review
 			// WR-03, IN-06). This is the writer
 			// cmd/guardrails/org_unit_group_preview.go already uses.
-			if !cmd.Output.IsJSON() {
+			//
+			// The caption qualifies the table, so a --fields selection that
+			// empties the table also drops the caption. The caption is judged
+			// with the same Keys Render derives from the settings, so the
+			// caption and the table get one verdict even if the row labels
+			// stop being the raw keys.
+			if !cmd.Output.IsJSON() && cmd.Output.SelectsAny(prHealthTableDef.WithKeysOf(settings), prHealthSettingsRows(settings)) {
 				fmt.Fprintln(cmd.Output.Writer(), prHealthEffectiveValuesCaption)
 			}
 

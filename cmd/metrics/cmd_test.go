@@ -2,9 +2,11 @@ package metrics
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync/atomic"
 	"testing"
 
@@ -14,6 +16,7 @@ import (
 
 	"github.com/revenium/revenium-cli/cmd"
 	"github.com/revenium/revenium-cli/internal/api"
+	apierrors "github.com/revenium/revenium-cli/internal/errors"
 	"github.com/revenium/revenium-cli/internal/output"
 )
 
@@ -215,4 +218,161 @@ func TestMetricsCmdDelegatesToAttachedRoot(t *testing.T) {
 	assert.Contains(t, err.Error(), "bogus")
 	assert.Contains(t, err.Error(), "not valid")
 	assert.Equal(t, int64(0), requestCount.Load(), "an invalid --from must fail before any HTTP request")
+}
+
+// executeAttachedMetrics runs `revenium metrics <args>` with Cmd attached under
+// a synthetic root, against a server at srvURL, and returns what the command
+// wrote to stdout.
+//
+// This is the order the shipped binary runs: the root hook, then metrics.Cmd's
+// hook, then the leaf's PreRunE. runTraces executes the traces leaf on its own
+// and so skips the middle step, which is where --from and --to are first read.
+func executeAttachedMetrics(t *testing.T, srvURL string, jsonMode bool, args ...string) (string, error) {
+	t.Helper()
+	prevSilenceErrors, prevSilenceUsage := Cmd.SilenceErrors, Cmd.SilenceUsage
+	prevClient, prevOutput := cmd.APIClient, cmd.Output
+	Cmd.SilenceErrors = true
+	Cmd.SilenceUsage = true
+	// pflag leaves a flag's variable alone when the flag is not passed, so a
+	// value left by an earlier run would leak into this one.
+	fromFlag = ""
+	toFlag = ""
+	t.Cleanup(func() {
+		Cmd.SilenceErrors, Cmd.SilenceUsage = prevSilenceErrors, prevSilenceUsage
+		cmd.APIClient, cmd.Output = prevClient, prevOutput
+		fromFlag = ""
+		toFlag = ""
+	})
+
+	var out, errOut bytes.Buffer
+	cmd.APIClient = api.NewClient(srvURL, "test-key", "", "", "", false)
+	cmd.Output = output.NewWithWriter(&out, &errOut, jsonMode, false)
+
+	parent := &cobra.Command{
+		Use:           "revenium",
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		PersistentPreRunE: func(c *cobra.Command, args []string) error {
+			return nil
+		},
+	}
+	parent.AddCommand(Cmd)
+	// Load-bearing: Cmd is package-global, so without this it stays parented
+	// under this synthetic root for every subsequent test in the package.
+	t.Cleanup(func() { parent.RemoveCommand(Cmd) })
+
+	parent.SetOut(&out)
+	parent.SetErr(&errOut)
+	parent.SetArgs(append([]string{"metrics"}, args...))
+	err := parent.Execute()
+	return out.String(), err
+}
+
+// TestTracesWindowRefusedThroughMetricsCmd runs every refused trace window
+// through metrics.Cmd attached under a root, so metrics.Cmd's hook reads
+// --from and --to before the traces leaf does, as it does in the binary. A
+// value that is not a date-time is refused by that hook, and a well-formed
+// value out of range by the traces leaf. Either way the command exits 4,
+// sends no request and prints nothing on stdout.
+func TestTracesWindowRefusedThroughMetricsCmd(t *testing.T) {
+	assertRefused := func(t *testing.T, stub *tracesStub, stdout string, err error, flag, value string) {
+		t.Helper()
+		require.Error(t, err)
+		assert.Equal(t, apierrors.ExitValidation, apierrors.ExitCodeFor(err), "a refused --from/--to exits 4, got %T: %v", err, err)
+		var valErr *apierrors.ValidationError
+		require.True(t, errors.As(err, &valErr), "want *ValidationError, got %T: %v", err, err)
+		assert.Contains(t, valErr.Message, flag)
+		assert.Contains(t, valErr.Message, value)
+		assert.Equal(t, 0, stub.requestCount(), "refused before any request")
+		assert.Empty(t, stdout)
+	}
+
+	for _, tc := range traceWindowRefusals {
+		t.Run(tc.name, func(t *testing.T) {
+			setTraceClock(t, traceTestNow)
+			stub, srv := newTracesStub(t, liveTraceRows(t))
+			args := []string{"traces"}
+			if tc.from != "" {
+				args = append(args, "--from", tc.from)
+			}
+			if tc.to != "" {
+				args = append(args, "--to", tc.to)
+			}
+			stdout, err := executeAttachedMetrics(t, srv.URL, false, args...)
+			assertRefused(t, stub, stdout, err, tc.flag, tc.value)
+		})
+	}
+
+	t.Run("get refuses a malformed --from", func(t *testing.T) {
+		setTraceClock(t, traceTestNow)
+		stub, srv := newTracesStub(t, liveTraceRows(t))
+		stdout, err := executeAttachedMetrics(t, srv.URL, false, "traces", "get", "t1", "--from", "yesterday")
+		assertRefused(t, stub, stdout, err, "--from", "yesterday")
+	})
+
+	// Positive control: the hook accepts a date-time without a zone, reads it
+	// as UTC, and the list goes ahead. 24 hours back plus the 10-minute margin
+	// is covered by SEVEN_DAYS, so that is the only key sent on every page.
+	t.Run("zone-less --from is normalised and reaches the list", func(t *testing.T) {
+		setTraceClock(t, traceTestNow)
+		stub, srv := newTracesStub(t, liveTraceRows(t))
+		_, err := executeAttachedMetrics(t, srv.URL, true, "traces", "--from", "2026-10-01T12:00:00")
+		require.NoError(t, err)
+		queries := stub.listQueries(t)
+		require.NotEmpty(t, queries, "the list must be requested")
+		for _, q := range queries {
+			assert.Equal(t, url.Values{"period": {"SEVEN_DAYS"}}, q)
+		}
+	})
+}
+
+// TestMetricsDateFlagRefusalExitsValidation runs `--from bogus` and
+// `--to bogus` through every metrics subcommand that metrics.Cmd's hook
+// guards, attached under a root as in the binary. Each must exit 4 through a
+// *apierrors.ValidationError before any request.
+//
+// stdout is not checked here: `squads` is deprecated, and cobra prints its
+// deprecation line before the hook runs.
+func TestMetricsDateFlagRefusalExitsValidation(t *testing.T) {
+	var swept []string
+	for _, sub := range append([]*cobra.Command(nil), Cmd.Commands()...) {
+		name := sub.Name()
+		switch name {
+		case "help", "completion":
+			// cobra adds these to Cmd when another test in this package runs
+			// Cmd as its own root. They take no --from or --to.
+			continue
+		case "dimensions":
+			// Its own PersistentPreRunE replaces metrics.Cmd's, so it never
+			// reads --from or --to (its help hides both).
+			continue
+		}
+		swept = append(swept, name)
+
+		for _, flag := range []string{"--from", "--to"} {
+			t.Run(name+" "+flag, func(t *testing.T) {
+				var requestCount atomic.Int64
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					requestCount.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, fixtureMetricsResponse)
+				}))
+				t.Cleanup(srv.Close)
+
+				_, err := executeAttachedMetrics(t, srv.URL, false, name, flag, "bogus")
+				require.Error(t, err)
+				var valErr *apierrors.ValidationError
+				require.True(t, errors.As(err, &valErr), "want *ValidationError, got %T: %v", err, err)
+				assert.Equal(t, apierrors.ExitValidation, apierrors.ExitCodeFor(err))
+				assert.Contains(t, valErr.Message, flag)
+				assert.Contains(t, valErr.Message, "bogus")
+				assert.Equal(t, int64(0), requestCount.Load(), "a malformed date must fail before any HTTP request")
+			})
+		}
+	}
+
+	assert.ElementsMatch(t,
+		[]string{"ai", "api", "audio", "completions", "image", "squads", "tool-events", "traces", "video"},
+		swept,
+		"a new metrics subcommand must join this sweep, or be excluded above with the reason it never reads --from/--to")
 }

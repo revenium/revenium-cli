@@ -230,7 +230,8 @@ func newVcsPrHealthCmd() *cobra.Command {
 // and it reaches the operator complete and unmodified through --json, which
 // TestPrHealthJSONIsVerbatim asserts. This is a table-layout decision: it
 // removes no data and no requirement, and the advisory line below names the
-// flag that carries it.
+// flag that carries it. The advisory qualifies the two sections, so it prints
+// only when a --fields selection keeps at least one of them.
 func renderPrHealth(resource map[string]interface{}) error {
 	if cmd.Output.IsJSON() {
 		return cmd.Output.Render(prHealthTotalsTableDef, nil, resource)
@@ -240,23 +241,8 @@ func renderPrHealth(resource map[string]interface{}) error {
 	// the advisory line below need no extra branch of their own.
 	w := cmd.Output.Writer()
 
-	fmt.Fprintln(w, "(use --json for the oldest open-PR detail)")
-
-	fmt.Fprintln(w, "Totals")
-	if err := cmd.Output.RenderTable(prHealthTotalsTableDef, prHealthTotalRows(resource)); err != nil {
-		return err
-	}
-
-	fmt.Fprintln(w, "By Engineer")
+	totalsRows := prHealthTotalRows(resource)
 	engineers := objectsAt(resource, "engineers")
-	if len(engineers) == 0 {
-		// Table-path-only empty state. The arm above has already returned the
-		// complete server document, which carries its own typed empty array.
-		// A window with no per-engineer rows is a success, not an error, and
-		// the Totals section the server DID populate has already rendered.
-		_, err := fmt.Fprintln(w, "No engineers are reported for this window.")
-		return err
-	}
 
 	// Deterministic row order. The spec states no ordering for engineers, so
 	// sorting here makes row order a property of OUR output rather than an
@@ -277,10 +263,52 @@ func renderPrHealth(resource map[string]interface{}) error {
 	// str() supplies the key so a missing or non-string authorLogin sorts as an
 	// empty string rather than panicking; it is the one cell in this table that
 	// is genuinely a non-nullable string.
-	sort.SliceStable(engineers, func(i, j int) bool {
-		return str(engineers[i], "authorLogin") < str(engineers[j], "authorLogin")
-	})
-	return cmd.Output.RenderTable(prHealthEngineerTableDef, prHealthEngineerRows(engineers))
+	//
+	// A window with no per-engineer rows leaves engineerRows nil. The empty
+	// state stands in for the table, so the selection is judged against the
+	// headers that table would have drawn.
+	var engineerRows [][]string
+	if len(engineers) > 0 {
+		sort.SliceStable(engineers, func(i, j int) bool {
+			return str(engineers[i], "authorLogin") < str(engineers[j], "authorLogin")
+		})
+		engineerRows = prHealthEngineerRows(engineers)
+	}
+
+	// Both sections are judged together before anything prints, so a --fields
+	// selection never leaves a heading over an empty space. The advisory
+	// qualifies the sections, so it prints only when at least one is drawn: a
+	// list that matches nothing leaves stdout empty for the exit-4 refusal.
+	draw := cmd.Output.SelectSections(
+		output.Section{Def: prHealthTotalsTableDef, Rows: totalsRows},
+		output.Section{Def: prHealthEngineerTableDef, Rows: engineerRows},
+	)
+	if !draw[0] && !draw[1] {
+		return nil
+	}
+
+	fmt.Fprintln(w, "(use --json for the oldest open-PR detail)")
+
+	if draw[0] {
+		fmt.Fprintln(w, "Totals")
+		if err := cmd.Output.RenderTable(prHealthTotalsTableDef, totalsRows); err != nil {
+			return err
+		}
+	}
+
+	if !draw[1] {
+		return nil
+	}
+	fmt.Fprintln(w, "By Engineer")
+	if len(engineers) == 0 {
+		// Table-path-only empty state. The arm above has already returned the
+		// complete server document, which carries its own typed empty array.
+		// A window with no per-engineer rows is a success, not an error, and
+		// the Totals section the server DID populate has already rendered.
+		_, err := fmt.Fprintln(w, "No engineers are reported for this window.")
+		return err
+	}
+	return cmd.Output.RenderTable(prHealthEngineerTableDef, engineerRows)
 }
 
 // prHealthTotalRows builds the single Totals row.

@@ -11,8 +11,8 @@ func newCreateCmd() *cobra.Command {
 	var label, provider, apiKey, description string
 
 	c := &cobra.Command{
-		Use:   "create",
-		Short: "Create a new provider credential",
+		Use:         "create",
+		Short:       "Create a new provider credential",
 		Annotations: map[string]string{"mutating": "true"},
 		Example: `  # Create a credential with label and API key
   revenium credentials create --label "OpenAI Key" --provider openai --api-key "sk-abc123"

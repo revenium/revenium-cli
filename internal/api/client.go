@@ -42,6 +42,44 @@ type Client struct {
 	// Set post-construction from the root --quiet flag, matching the
 	// AnalyticsBaseURL convention, so NewClient's signature stays stable.
 	Quiet bool
+	// OnChange, when set, is called once before each request that can change
+	// something on the server: any method other than GET or HEAD, unless the
+	// request's context was marked with ReadOnly. The root command sets it so
+	// --fields never fails or withholds the output of a change that was sent.
+	// It is a function value that is only read, so calling it mutates no
+	// *Client field.
+	OnChange func()
+}
+
+// readOnlyKey is the context key ReadOnly sets.
+type readOnlyKey struct{}
+
+// ReadOnly marks a request that changes nothing even though its method is not
+// GET (a preview or a query sent as POST), so OnChange does not fire for it.
+func ReadOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, readOnlyKey{}, true)
+}
+
+// noteChange calls OnChange when a request with this method and context can
+// change something on the server.
+func (c *Client) noteChange(ctx context.Context, method string) {
+	if c.OnChange == nil || !canChange(ctx, method) {
+		return
+	}
+	c.OnChange()
+}
+
+// canChange reports whether a request with this method and context can change
+// something on the server. It is a plain function, not a *Client method, on
+// purpose: tools/coverage-audit reads the verbs each *Client method issues by
+// following calls between methods, and the GET and HEAD named here are verbs
+// this check skips, not verbs any wrapper sends.
+func canChange(ctx context.Context, method string) bool {
+	if strings.EqualFold(method, http.MethodGet) || strings.EqualFold(method, http.MethodHead) {
+		return false
+	}
+	ro, _ := ctx.Value(readOnlyKey{}).(bool)
+	return !ro
 }
 
 // MeterBaseURL returns the metering API base URL derived from the management
@@ -154,6 +192,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, result inter
 		}
 	}
 
+	c.noteChange(ctx, method)
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
 		return c.networkError(err)
@@ -168,7 +207,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, result inter
 	}
 
 	if resp.StatusCode >= 400 {
-		return mapHTTPError(resp)
+		return c.apiError(resp)
 	}
 
 	if result != nil {
@@ -214,7 +253,7 @@ func (c *Client) DoDownload(ctx context.Context, path string) ([]byte, error) {
 		if c.Verbose {
 			fmt.Fprintf(os.Stderr, "< %d %s\n", resp.StatusCode, http.StatusText(resp.StatusCode))
 		}
-		return nil, mapHTTPError(resp)
+		return nil, c.apiError(resp)
 	}
 
 	data, err := io.ReadAll(resp.Body)
@@ -280,6 +319,7 @@ func (c *Client) DoUploadBinary(ctx context.Context, path, filename string, data
 		fmt.Fprintf(os.Stderr, "> Body: %d bytes (file field content-type %s)\n", len(data), contentType)
 	}
 
+	c.noteChange(ctx, http.MethodPatch)
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
 		return c.networkError(err)
@@ -294,7 +334,7 @@ func (c *Client) DoUploadBinary(ctx context.Context, path, filename string, data
 	}
 
 	if resp.StatusCode >= 400 {
-		return mapHTTPError(resp)
+		return c.apiError(resp)
 	}
 
 	// WR-02: DoUploadBinary has no result parameter, so a successful response
@@ -575,7 +615,7 @@ func (c *Client) doListOnePageWithMeta(ctx context.Context, path string) ([]map[
 
 	// Try decoding as a plain array first
 	var arr []map[string]interface{}
-	if err := json.Unmarshal(raw, &arr); err == nil {
+	if err := json.Unmarshal(raw, &arr); err == nil && arr != nil {
 		return arr, -1, nil
 	}
 
@@ -593,24 +633,11 @@ func (c *Client) doListOnePageWithMeta(ctx context.Context, path string) ([]map[
 		}
 	}
 
-	embedded, ok := wrapper["_embedded"].(map[string]interface{})
-	if !ok {
-		return []map[string]interface{}{}, totalPages, nil
+	items, err := classifyListWrapper(path, wrapper)
+	if err != nil {
+		return nil, 0, err
 	}
-
-	for _, v := range embedded {
-		if items, ok := v.([]interface{}); ok {
-			out := make([]map[string]interface{}, 0, len(items))
-			for _, item := range items {
-				if m, ok := item.(map[string]interface{}); ok {
-					out = append(out, m)
-				}
-			}
-			return out, totalPages, nil
-		}
-	}
-
-	return []map[string]interface{}{}, totalPages, nil
+	return items, totalPages, nil
 }
 
 // maskAPIKey masks all but the last 4 characters of the API key.

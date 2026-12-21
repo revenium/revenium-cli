@@ -12,10 +12,10 @@ import (
 
 func newBudgetDeleteCmd() *cobra.Command {
 	c := &cobra.Command{
-		Use:   "delete <anomaly-id>",
-		Short: "Delete a budget alert",
+		Use:         "delete <anomaly-id>",
+		Short:       "Delete a budget alert",
 		Annotations: map[string]string{"mutating": "true"},
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
+		Args:        cobra.MatchAll(cobra.ExactArgs(1), cmd.ValidResourceID),
 		Example: `  # Delete a budget alert (with confirmation)
   revenium alerts budget delete anom-123
 
